@@ -73,6 +73,15 @@ export function tidy(data, sr) {
   return out;
 }
 
+function level(raw, sr) {
+  let peak = 0;
+  for (let i = 0; i < raw.length; i++) peak = Math.max(peak, Math.abs(raw[i]));
+  if (peak < 1e-4) return null;
+  const out = new Float32Array(raw.length), k = 0.9 / peak, f = Math.floor(sr * 0.003);
+  for (let i = 0; i < out.length; i++) out[i] = raw[i] * k * Math.min(1, i / f, (out.length - i) / f);
+  return out;
+}
+
 // Fundamental as a (fractional) MIDI note, by autocorrelation of the body of
 // the sound. Returns null when it is not pitched (a drum hit, a noise).
 export function detectPitch(data, sr) {
@@ -107,8 +116,9 @@ export function detectPitch(data, sr) {
 const newId = () => 's' + Math.random().toString(36).slice(2, 10);
 
 // Store a sound. Resolves to its record, or null if it was silent.
-export async function addSample(raw, sr, name) {
-  const data = tidy(raw, sr);
+// exact: keep it as recorded, start and length (a take in time with the loop): only levelled
+export async function addSample(raw, sr, name, { exact = false } = {}) {
+  const data = exact ? level(raw, sr) : tidy(raw, sr);
   if (!data) return null;
   const pitch = detectPitch(data, sr);
   const rec = { id: newId(), name: name || 'Sample', sr, data, root: pitch == null ? 60 : pitch, pitched: pitch != null, made: Date.now() };
@@ -346,11 +356,12 @@ export function chop(data, sr, max = 25) {
 // was late, which left crackles baked into the sample. It is kept only as a
 // fallback for browsers without worklets.
 const GRAB = `registerProcessor('bb-grab', class extends AudioWorkletProcessor {
-  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; this.on = true; this.port.onmessage = () => { this.on = false; this.flush(); }; }
+  constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; this.on = true; this.t0 = -1; this.port.onmessage = () => { this.on = false; this.flush(); }; }
   flush() { if (this.n) { this.port.postMessage(this.buf.slice(0, this.n)); this.n = 0; } }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
     if (!this.on) return false;
+    if (ch && this.t0 < 0) { this.t0 = currentTime; this.port.postMessage({ t0: currentTime }); }   // when the first sample came in
     if (ch) { for (let i = 0; i < ch.length; i++) { this.buf[this.n++] = ch[i]; if (this.n === this.buf.length) this.flush(); } }
     return true;
   }
@@ -400,7 +411,7 @@ export function declip(x) {
   return fixed;
 }
 
-export async function recordMic(ctx) {
+export async function recordMic(ctx, { seconds = MAX_SECONDS } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
   });
@@ -408,8 +419,8 @@ export async function recordMic(ctx) {
   const mute = ctx.createGain();
   mute.gain.value = 0;
   const chunks = [];
-  let total = 0, lvl = 0, tap, worklet = false, hot = 0;
-  const limit = ctx.sampleRate * MAX_SECONDS;
+  let total = 0, lvl = 0, tap, worklet = false, hot = 0, t0 = null;
+  const limit = Math.ceil(ctx.sampleRate * seconds);
   const take = (d) => {
     let p = 0;
     for (let i = 0; i < d.length; i++) p = Math.max(p, Math.abs(d[i]));
@@ -421,11 +432,11 @@ export async function recordMic(ctx) {
     if (!grabReady.has(ctx)) grabReady.set(ctx, ctx.audioWorklet.addModule(grabUrl));
     await grabReady.get(ctx);
     tap = new AudioWorkletNode(ctx, 'bb-grab', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
-    tap.port.onmessage = (e) => take(e.data);
+    tap.port.onmessage = (e) => { if (e.data && e.data.t0 != null) t0 = e.data.t0; else take(e.data); };
     worklet = true;
   } catch (e) {
     tap = ctx.createScriptProcessor(4096, 1, 1);
-    tap.onaudioprocess = (ev) => take(new Float32Array(ev.inputBuffer.getChannelData(0)));
+    tap.onaudioprocess = (ev) => { if (t0 == null) t0 = ctx.currentTime - 4096 / ctx.sampleRate; take(new Float32Array(ev.inputBuffer.getChannelData(0))); };
   }
   src.connect(tap).connect(mute).connect(ctx.destination);
   const finish = () => {
@@ -435,7 +446,9 @@ export async function recordMic(ctx) {
     let o = 0;
     for (const c of chunks) { data.set(c.subarray(0, Math.min(c.length, total - o)), o); o += c.length; if (o >= total) break; }
     const repaired = declip(data);
-    return { data, sr: ctx.sampleRate, repaired };
+    // t0: the audio clock's time of the first sample; latency: how late the mic hears things
+    const set = stream.getAudioTracks()[0] && stream.getAudioTracks()[0].getSettings ? stream.getAudioTracks()[0].getSettings() : {};
+    return { data, sr: ctx.sampleRate, repaired, t0, inLatency: set.latency || 0 };
   };
   return {
     level: () => lvl,

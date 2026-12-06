@@ -403,6 +403,62 @@ export function startBacking(how) {
   const id = setInterval(() => { while (next < e.now + 0.15) { e.g.click(next, n % 4 === 0); next += gap; n++; } }, 25);
   return () => clearInterval(id);
 }
+// Keep it in time: a bar of count-in, then exactly one pass of the loop is
+// recorded, kept as it is (the silence before you come in too) and put on
+// the loop's first beat, so it plays back in step every time round.
+let timed = null;   // { stop(keep) } while a timed take is under way
+async function timedTake(t, slot, how, redraw) {
+  const e = app.engine, p = app.project, sec = p.sections[p.cur];
+  const beat = 60 / p.bpm, loopSecs = sec.bars * 4 * beat;
+  if (loopSecs > 40) { toast('That loop is too long to record in one go: try fewer bars'); return; }
+  const rec = await recordMic(e.ctx, { seconds: loopSecs + 4 * beat + 3 });
+  if (e.playing) e.stop();
+  let t0, stopBacking;
+  if (how === 'beat') {
+    // the loop itself, from the top, after the count-in bar (Boba's own count-in clicks)
+    const mode = e.mode; e.mode = 'loop';
+    e.play({ countIn: true }); t0 = e.timeAt(0);
+    stopBacking = () => { if (e.playing) e.stop(); e.mode = mode; };
+  } else {
+    const start = e.now + 0.15; let n = 0;
+    t0 = start + 4 * beat;
+    const id = setInterval(() => { while (start + n * beat < e.now + 0.15 && start + n * beat < t0 + loopSecs) { e.g.click(start + n * beat, n % 4 === 0); n++; } }, 25);
+    stopBacking = () => clearInterval(id);
+  }
+  const end = t0 + loopSecs;
+  let done = false;
+  const say = setInterval(() => {
+    const now = e.now;
+    if (now < t0) toast(`Get ready… ${Math.ceil((t0 - now) / beat)}`, 400);
+    else toast(`Recording · ${Math.min(loopSecs, now - t0).toFixed(1)} of ${loopSecs.toFixed(1)} s`, 400);
+    // a little past the end, so a late finish (headphone delay) is still caught
+    if (now > end + e.latency() + 0.4) finish(true);
+  }, 100);
+  const finish = async (keep) => {
+    if (done) return; done = true; timed = null;
+    clearInterval(say); stopBacking();
+    const sound = await rec.stop();
+    redraw();
+    if (!keep) { toast('Stopped: nothing kept'); return; }
+    // the moment you heard the loop start, as the mic saw it: the speaker's delay,
+    // the headphone delay setting, and the mic's own delay
+    const at = Math.round((t0 + e.latency() + (sound.inLatency || 0) - (sound.t0 ?? t0)) * sound.sr), n = Math.round(loopSecs * sound.sr);
+    const data = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const j = at + i; if (j >= 0 && j < sound.data.length) data[i] = sound.data[j]; }
+    const made = await addSample(data, sound.sr, `In time ${slot + 1}`, { exact: true });
+    if (!made) { toast('That was silent: try again, a little louder'); return; }
+    S.pushUndo(p);
+    t.smp.kit[slot] = made.id;
+    sec.ev[t.id] = (sec.ev[t.id] || []).filter((x) => !(x.r === Math.floor(slot / 5) && x.c === slot % 5));
+    sec.ev[t.id].push({ t: 0, d: sec.bars * 4 * 96, r: Math.floor(slot / 5), c: slot % 5, v: 0.9 });
+    sec.ev[t.id].sort((a, b) => a.t - b.t);
+    touch(); renderAll(); redraw();
+    toast('Kept in time: it plays from the first beat of this loop ▶', 2500);
+  };
+  timed = { stop: (keep) => finish(keep) };
+  redraw();
+}
+
 function sampler(t) {
   const p = app.project, e = app.engine;
   t.smp = t.smp || { mode: 'keys', key: null, kit: {} };
@@ -437,7 +493,9 @@ function sampler(t) {
     ${t.smp.shift === 'classic' ? '' : `<div class="field"><span>Formant</span><span class="stepper"><button data-formant="-1">−</button><span>${(t.smp.formant || 0) > 0 ? '+' : ''}${t.smp.formant || 0}</span><button data-formant="1">+</button></span><span class="sub" style="margin:0">${(t.smp.formant || 0) < 0 ? 'bigger, darker' : (t.smp.formant || 0) > 0 ? 'smaller, brighter' : 'as recorded'}</span></div>`}`}
     <div class="field"><span>While recording</span><span style="flex:1"></span><span class="wrap" style="margin:0">${[['quiet', 'Quiet'], ['click', 'Click'], ['beat', 'Beat']].map(([k, n]) => `<button class="pill small ${(app.settings.recWith || 'quiet') === k ? 'on' : ''}" data-recwith="${k}">${n}</button>`).join('')}</span></div>
     ${(app.settings.recWith || 'quiet') === 'quiet' ? '' : '<p class="sub" style="margin-top:0">Wear headphones, or the microphone records the speaker too.</p>'}
-    <button class="pill primary" id="s-rec">${recorder ? 'Stop' : 'Record with the microphone'}</button>
+    ${kit && (app.settings.recWith || 'quiet') !== 'quiet' ? `<div class="field"><span>Keep it in time</span><span style="flex:1"></span><button class="toggle ${app.settings.recInTime ? 'on' : ''}" data-set-intime="1" aria-label="Keep it in time"></button></div>
+    <p class="sub" style="margin-top:0">${app.settings.recInTime ? `A bar of clicks, then one pass of the loop (${p.sections[p.cur].bars} bars) is recorded and put on its first beat, so it plays in step.` : 'Off: the silence before the sound is trimmed, for a hit you play yourself.'}</p>` : ''}
+    <button class="pill primary" id="s-rec">${recorder || timed ? 'Stop' : 'Record with the microphone'}</button>
     <div class="progress" ${recorder ? '' : 'hidden'}><i id="s-level"></i></div>
     <p class="sub" id="s-hot" hidden style="color:#d43d62;font-weight:700;margin-top:4px">Too loud for the mic: move back a little (it is repaired, but softer sounds best)</p>
     <div class="wrap" style="margin-top:10px">
@@ -461,8 +519,15 @@ function sampler(t) {
     on(root, '[data-mode]', (b) => { t.smp.mode = b.dataset.mode; touch(); renderAll(); sampler(t); });
     on(root, '[data-root]', (b) => { setRoot(cur.id, cur.root - +b.dataset.root); sampler(t); if (e.ready) e.g.playSample(t, 1, 0, 'off', 0.9, e.now + 0.03, 0.8); });
     on(root, '[data-recwith]', (b) => { app.settings.recWith = b.dataset.recwith; S.saveSettings(app.settings); if (!recorder) sampler(t); });
+    on(root, '[data-set-intime]', () => { app.settings.recInTime = !app.settings.recInTime; S.saveSettings(app.settings); sampler(t); });
     root.querySelector('#s-rec').addEventListener('click', async () => {
       await e.wake(p);
+      if (timed) { timed.stop(false); return; }
+      if (kit && app.settings.recInTime && (app.settings.recWith || 'quiet') !== 'quiet' && !recorder) {
+        try { await timedTake(t, slot, app.settings.recWith, () => { if (document.getElementById('s-rec')) sampler(t); }); }
+        catch (err) { toast(err && err.name === 'NotAllowedError' ? 'Microphone permission is off: allow it in the app or browser settings' : 'The microphone could not start', 3500); }
+        return;
+      }
       if (recorder) {
         const r = recorder; recorder = null;
         if (backing) { backing(); backing = null; }
