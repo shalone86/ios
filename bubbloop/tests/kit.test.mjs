@@ -46,6 +46,36 @@ check(result.recording, 'holding an empty bubble records (it pulses red)');
 check(result.filled && !result.still, 'letting go keeps the sound in that bubble');
 check((await page.locator('#grid .cell[data-r="0"][data-c="0"] .lbl').innerText()).startsWith('Pad'), 'the bubble now shows its sound');
 
+// recording over a click, or over the beat (for headphones)
+const backed = await page.evaluate(async () => {
+  const b = window.bubbloop, e = b.engine, g = e.g, real = g.click.bind(g);
+  let clicks = 0; g.click = (t, a) => { clicks++; return real(t, a); };
+  const hold = async (c, during) => {
+    const el = document.querySelector(`#grid .cell[data-r="1"][data-c="${c}"]`), r = el.getBoundingClientRect();
+    const fire = (type) => el.dispatchEvent(new PointerEvent(type, { pointerId: 50 + c, pointerType: 'touch', isPrimary: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true, cancelable: true }));
+    fire('pointerdown'); await new Promise((ok) => setTimeout(ok, 1500));
+    const mid = during(); fire('pointerup'); await new Promise((ok) => setTimeout(ok, 600));
+    return mid;
+  };
+  b.settings.recWith = 'click'; b.project.bpm = 120;
+  const clickMid = await hold(0, () => ({ clicks, playing: e.playing }));
+  const after = clicks;
+  await new Promise((ok) => setTimeout(ok, 600));
+  b.settings.recWith = 'beat';
+  const beatMid = await hold(1, () => e.playing);
+  const t = b.project.tracks.find((q) => q.role === 'melody');
+  return { clickMid, stopped: clicks === after, beatMid, beatAfter: e.playing, filled: !!t.smp.kit[5] && !!t.smp.kit[6] };
+});
+check(backed.clickMid.clicks >= 2 && !backed.clickMid.playing && backed.stopped, `"Click": a click plays while you record (${backed.clickMid.clicks} in 1.5 s at 120 bpm), and stops after`);
+check(backed.beatMid && !backed.beatAfter && backed.filled, '"Beat": the loop plays while you record, and stops after; both sounds kept');
+await page.evaluate(() => { window.bubbloop.focus = { r: 0, c: 0 }; });
+await page.locator('#grid .cell[data-r="0"][data-c="0"]').dispatchEvent('pointerdown', { pointerId: 70, pointerType: 'touch', isPrimary: true, bubbles: true });
+await page.waitForSelector('[data-recwith]', { timeout: 3000 });
+await page.locator('#grid .cell[data-r="0"][data-c="0"]').dispatchEvent('pointerup', { pointerId: 70, pointerType: 'touch', isPrimary: true, bubbles: true }).catch(() => {});
+await page.click('[data-recwith="click"]');
+check(await page.evaluate(() => window.bubbloop.settings.recWith === 'click' && document.querySelector('[data-recwith="click"]').classList.contains('on') && /headphones/.test(document.getElementById('sheet').textContent)),
+  'the sampler menu has the choice: Quiet · Click · Beat (with a headphones note)');
+
 check(errors.length === 0, 'no page errors ' + errors.join(' | '));
 await browser.close(); server.close();
 console.log(failed ? `${failed} failed` : 'all kit checks passed'); process.exit(failed ? 1 : 0);

@@ -459,7 +459,7 @@ $('menu').onclick = () => {
   <button class="big" data-save="song" ${has ? '' : 'disabled'}>🎶<span>Song<small>a WAV from the first chord to the last ring-out</small></span></button>
   <button class="big" data-save="loop" ${has ? '' : 'disabled'}>🎵<span>Loop<small>a WAV that loops cleanly</small></span></button>
   <button class="big" data-save="midi" ${has ? '' : 'disabled'}>🎹<span>MIDI for Logic<small>chords, strings, bass and drums on their own tracks</small></span></button>
-  <button class="big" data-save="stems" ${has ? '' : 'disabled'}>🎚️<span>Stems<small>a zip: chords, strings, bass and drums as their own WAVs, plus the mix, lined up from bar 1</small></span></button>
+  <button class="big" data-save="stems" ${has ? '' : 'disabled'}>🎚️<span>Stems<small>a zip: chords, melody, bass and drums as their own WAVs, plus the mix, lined up from bar 1</small></span></button>
   <button class="big" data-boba="1" ${has ? '' : 'disabled'}>🧋<span>Send to Boba Beats<small>opens Boba with your chords, strings, bass and beat as sampler tracks</small></span></button>
   <p id="s-status" class="note" style="min-height:1.3em"></p>
   <h4>Advanced</h4>

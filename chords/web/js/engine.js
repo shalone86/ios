@@ -386,7 +386,12 @@ export function performance(take) {
       out.chords.push({ t: e.t, end: take.dur, notes: e.n, label: e.ch.label, v: e.v, ch: e.ch, i: e.i, ...(e.q ? { q: true } : {}) });
       if (beat.id === 'none') out.bass.push({ t: e.t, m: bassNote(e.ch), len: 1.2 });
     } else if (e.k === 'u') { const last = out.chords[out.chords.length - 1]; if (last && last.end > e.t) last.end = e.t; }
-    else if (e.k === 's') out.strings.push({ t: e.t, m: e.m, vel: e.vel || 1, v: e.v, ...(e.len ? { len: e.len } : {}) });
+    else if (e.k === 's') out.strings.push({ t: e.t, m: e.m, vel: e.vel || 1, v: e.v, ...(e.len ? { len: e.len } : {}), ...(e.a ? { a: 1 } : {}) });
+  }
+  // takes from before style notes were marked: the notes under a styled chord are its own
+  if (!ev.some((e) => e.a)) {
+    const styled = out.chords.filter((c) => c.q).map((c) => { const nx = ev.find((e) => e.k === 'c' && e.t > c.t); return [c.t - 0.001, (nx ? nx.t : take.dur) + 0.15]; });
+    for (const s of out.strings) if (styled.some(([a, b]) => s.t >= a && s.t < b)) s.a = 1;
   }
   if (beat.id !== 'none') {
     for (let n = 0; ; n++) {
@@ -403,7 +408,7 @@ export function performance(take) {
 }
 
 // ---------- a take, rendered offline (for the saved files) ----------
-// opts: { sr, tail (seconds of ring-out), only: 'chords' | 'strings' | 'bass' | 'drums' (a stem) }
+// opts: { sr, tail (seconds of ring-out), only: 'chords' | 'strings' (the melody) | 'bass' | 'drums' (a stem) }
 // Notes are made just ahead of where the render has got to (it pauses every
 // half second to add the next second's), not all at the start: a note the
 // render has not reached yet would still cost it work all the way through.
@@ -412,7 +417,8 @@ export async function renderTake(take, { sr = 44100, tail = 3, only = null } = {
   const mix = makeMix(ctx), P = performance(take), jobs = [];
   const on = (name) => !only || only === name;
   if (on('chords')) for (const c of P.chords) if (!c.q) jobs.push([c.t, () => playChord(ctx, mix.voices, c.t, c.v, c.notes).release(Math.min(c.end, take.dur + 0.4))]);
-  if (on('strings')) for (const s of P.strings) jobs.push([s.t, () => playString(ctx, mix.voices, s.t, s.v, s.m, s.vel, s.len || 0)]);
+  // a play style's notes belong to the chords; the strings stem is what was swiped by hand
+  for (const s of P.strings) if (on(s.a ? 'chords' : 'strings')) jobs.push([s.t, () => playString(ctx, mix.voices, s.t, s.v, s.m, s.vel, s.len || 0)]);
   const beat = beatOf(take.beat);
   if (on('bass')) for (const b of P.bass) jobs.push([b.t, () => playBassNote(ctx, mix.bass, b, b.t, beat)]);
   if (on('drums')) for (const d of P.drums) jobs.push([d.t, () => playDrum(ctx, mix.drums, d, d.t, beat)]);

@@ -11,7 +11,7 @@ import { MidiController } from '../midi.js';
 import { haptic, keepAwake, onBack, onPause, exitApp, goOffline, isNative } from '../platform.js';
 import { mountIcons, icon, FACE, mascot, ROLE_COLOR, ROLE_COLOR_LO, FX_ART } from './art.js';
 import { Particles } from './particles.js';
-import { openSheets, closeSheet, sheetIsOpen } from './sheets.js';
+import { openSheets, closeSheet, sheetIsOpen, startBacking } from './sheets.js';
 import { tips, unlockAudio } from '../tips.js';
 
 const tip = tips('boba');
@@ -395,6 +395,8 @@ function startBubbleRecording(cell, pid) {
   bubbleRec = job;
   job.rec = engine.wake(app.project).then(() => recordMic(engine.ctx)).then((r) => {
     job.recorder = r;
+    // the click or the beat, if chosen in the sampler (a beat already playing keeps going)
+    job.backing = startBacking(app.settings.recWith);
     toast('Recording… let go to keep it', 1200);
     if (job.stop) finishBubbleRecording(job);
   }).catch((err) => {
@@ -407,6 +409,7 @@ function startBubbleRecording(cell, pid) {
 async function finishBubbleRecording(job) {
   if (!job.recorder) { job.stop = true; return; }       // let go before the microphone opened
   if (bubbleRec === job) bubbleRec = null;
+  if (job.backing) job.backing();
   job.cell.classList.remove('rec');
   const sound = await job.recorder.stop();
   if (sound.data.length < sound.sr * 0.08) { toast('Hold the bubble while you make the sound'); return; }

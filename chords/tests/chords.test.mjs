@@ -255,7 +255,18 @@ check(mid.slice(0, 4).toString() === 'MThd' && tracks === 4 && ons.has('0:60') &
 const zip = await save('stems'), list = String(execFileSync('unzip', ['-Z1', zip])).trim().split('\n').map((n) => n.split('/').pop());
 const dir = fs.mkdtempSync(path.join(OUT, 'st-')); execFileSync('unzip', ['-q', zip, '-d', dir]);
 const lens = [...new Set(String(execFileSync('sh', ['-c', `find "${dir}" -name '*.wav'`])).trim().split('\n').map((f) => (+probe(f)).toFixed(2)))];
-check(list.join() === 'mix.wav,1-chords.wav,2-strings.wav,3-bass.wav,4-drums.wav' && lens.length === 1, `stems: ${list.join(', ')}, all ${lens.join()} s`);
+check(list.join() === 'mix.wav,1-chords.wav,2-melody.wav,3-bass.wav,4-drums.wav' && lens.length === 1, `stems: ${list.join(', ')}, all ${lens.join()} s`);
+
+// an arpeggio's notes go to Boba as the chords, apart from the melody swiped by hand
+const split = await page.evaluate(async () => {
+  const { restyle, performance } = await import('/chords/js/engine.js'), { bobaSong, takeMidi } = await import('/chords/js/export.js');
+  const t = restyle(window.cozy.take, 'omni', 'up'), P = performance(t), b = await bobaSong(t);
+  const hits = (tr) => b.sections.reduce((n, s) => n + s.ev[tr.id].length, 0);
+  const midi = new TextDecoder('latin1').decode(takeMidi(t));
+  return { tracks: b.tracks.map((tr) => `${tr.name}(${tr.role}):${hits(tr)}`), arp: P.strings.filter((x) => x.a).length, hand: P.strings.filter((x) => !x.a).length, midi: midi.includes('Melody') };
+});
+check(split.arp > 0 && split.hand > 0 && split.tracks[0] === `Cozy Chords(pads):${split.arp}` && split.tracks[1] === `Cozy Melody(melody):${split.hand}` && split.midi,
+  `an arpeggio take splits for Boba (and MIDI): ${split.tracks.join(', ')}`);
 
 // the hand-over: Boba opens with the take as sampler tracks
 await Promise.all([page.waitForURL(/\/boba\//, { timeout: 30000 }), page.click('[data-boba]')]);
@@ -266,7 +277,7 @@ const boba = await page.evaluate(() => {
   const p = window.bubbloop.project;
   return { name: p.name, bpm: p.bpm, tracks: p.tracks.map((t) => `${t.name}(${t.role}):${t.smp ? Object.keys(t.smp.kit).length : '-'}`), bars: p.sections.map((s) => s.bars).join(), hits: p.tracks.map((t) => p.sections.reduce((n, s) => n + s.ev[t.id].length, 0)) };
 });
-check(boba.name === 'Cozy Chords in C major' && boba.bpm === 150 && /^Cozy Chords\(pads\):2 Cozy Strings\(melody\):\d+ Cozy Bass\(bass\):\d+ Cozy Beat\(drums\):3$/.test(boba.tracks.join(' ')) && boba.bars === '4' && boba.hits[0] >= 2,
+check(boba.name === 'Cozy Chords in C major' && boba.bpm === 150 && /^Cozy Chords\(pads\):2 Cozy Melody\(melody\):\d+ Cozy Bass\(bass\):\d+ Cozy Beat\(drums\):3$/.test(boba.tracks.join(' ')) && boba.bars === '4' && boba.hits[0] >= 2,
   `Send to Boba: ${boba.name}, ${boba.tracks.join(', ')}, one ${boba.bars}-bar loop (${boba.hits.join('/')} notes)`);
 
 // fits the screen: small phone, big phone, laptop

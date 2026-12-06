@@ -28,7 +28,8 @@ export async function songWav(take, { tail = 3 } = {}) {
   return encodeWav(toInt(out, 24), SR, 24);
 }
 
-// Stems: the mix, then chords, strings, bass and drums on their own, all the
+// Stems: the mix, then chords (with any arpeggio or strum), the melody
+// swiped on the strings, bass and drums on their own, all the
 // same length and level as in the mix, so they line up from bar 1 in a DAW.
 export async function stemsZip(take, onStatus = () => {}) {
   onStatus('Mixing…');
@@ -37,10 +38,10 @@ export async function stemsZip(take, onStatus = () => {}) {
   const { gainDb } = finalize(mixChs, SR, { target: TARGET, ceilingDb: -1 });
   const g = Math.pow(10, gainDb / 20), files = [{ name: 'mix.wav', bytes: encodeWav(toInt(mixChs, 24), SR, 24) }];
   const P = performance(take);
-  const parts = [['chords', P.chords.filter((c) => !c.q)], ['strings', P.strings], ['bass', P.bass], ['drums', P.drums]].filter(([, l]) => l.length);
+  const parts = [['chords', [...P.chords.filter((c) => !c.q), ...P.strings.filter((x) => x.a)]], ['melody', P.strings.filter((x) => !x.a)], ['bass', P.bass], ['drums', P.drums]].filter(([, l]) => l.length);
   for (const [k, [part]] of parts.entries()) {
     onStatus(`${part}…`);
-    const { buffer } = await renderTake(take, { sr: SR, tail: 3, only: part });
+    const { buffer } = await renderTake(take, { sr: SR, tail: 3, only: part === 'melody' ? 'strings' : part });
     const chs = shape(channelsOf(buffer), mix.seconds, 3);
     let pk = 0; for (const c of chs) for (let i = 0; i < c.length; i++) { c[i] *= g; pk = Math.max(pk, Math.abs(c[i])); }
     if (pk > 0.98) for (const c of chs) for (let i = 0; i < c.length; i++) c[i] *= 0.98 / pk;
@@ -49,15 +50,17 @@ export async function stemsZip(take, onStatus = () => {}) {
   return encodeZip(files.map((f) => ({ name: `${baseName(take)}/${f.name}`, bytes: f.bytes })));
 }
 
-// MIDI, 96 ticks a beat: chords, strings and bass each on a track and
+// MIDI, 96 ticks a beat: chords (with any arpeggio or strum), the melody
+// and bass each on a track and
 // channel of their own, the drums on the drum channel (GM notes).
 const GM = { kick: 36, snare: 38, rim: 37, hat: 42, shaker: 70 };
 export function takeMidi(take) {
   const PPQ = 96, tick = (s) => Math.max(0, Math.round(s * take.bpm / 60 * PPQ)), P = performance(take);
   const end = tick(take.dur);
   const lanes = [
-    { name: 'Cozy Chords', ch: 0, ev: P.chords.filter((c) => !c.q).flatMap((c) => c.notes.flatMap((m) => [[tick(c.t), 0x90, m, 90], [Math.max(tick(c.t) + 2, tick(c.end)), 0x80, m, 0]])) },
-    { name: 'Strings', ch: 1, ev: P.strings.flatMap((s) => [[tick(s.t), 0x91, s.m, Math.round(70 + 40 * Math.min(1, s.vel) - 10)], [tick(s.t) + (s.len ? Math.max(2, tick(s.len)) : PPQ / 2), 0x81, s.m, 0]]) },
+    { name: 'Cozy Chords', ch: 0, ev: [...P.chords.filter((c) => !c.q).flatMap((c) => c.notes.flatMap((m) => [[tick(c.t), 0x90, m, 90], [Math.max(tick(c.t) + 2, tick(c.end)), 0x80, m, 0]])),
+      ...P.strings.filter((s) => s.a).flatMap((s) => [[tick(s.t), 0x90, s.m, Math.round(70 + 40 * Math.min(1, s.vel) - 10)], [tick(s.t) + (s.len ? Math.max(2, tick(s.len)) : PPQ / 2), 0x80, s.m, 0]])] },
+    { name: 'Melody', ch: 1, ev: P.strings.filter((s) => !s.a).flatMap((s) => [[tick(s.t), 0x91, s.m, Math.round(70 + 40 * Math.min(1, s.vel) - 10)], [tick(s.t) + (s.len ? Math.max(2, tick(s.len)) : PPQ / 2), 0x81, s.m, 0]]) },
     { name: 'Bass', ch: 2, ev: P.bass.flatMap((b) => [[tick(b.t), 0x92, b.m, 95], [Math.max(tick(b.t) + 2, tick(b.t + b.len)), 0x82, b.m, 0]]) },
     { name: `Drums (${beatOf(take.beat).name})`, ch: 9, ev: P.drums.flatMap((d) => { const n = d.kind === 'g' ? beatOf(take.beat).groove.gm[d.d] : GM[d.kind]; return [[tick(d.t), 0x99, n, Math.round(100 * Math.min(1, d.vel))], [tick(d.t) + PPQ / 8, 0x89, n, 0]]; }) },
   ].filter((l) => l.ev.length);
@@ -97,8 +100,9 @@ export async function deliver(bytes, name, mime) {
 // Boba builds its chords from its own scale grid, which cannot hold every
 // chord here (a ♭VII, a borrowed iv). So, like Pop Pads' drums, each sound
 // goes across as a sample: a Boba sampler track each for the chords (one
-// bubble per chord), the strings and the bass (one bubble per note, low to
-// high), and the drums; the take becomes Boba's song, cut into its loops.
+// bubble per chord, or per note for an arpeggio or strum), the melody you
+// swiped on the strings and the bass (one bubble per note, low to high), and
+// the drums; the take becomes Boba's song, cut into its loops.
 const B_PPQ = 96, B_BAR = 384, B_COLS = 5;
 const bid = () => Math.random().toString(36).slice(2, 10);
 
@@ -148,7 +152,12 @@ export async function bobaSong(take) {
     for (const m of ms) sounds.push({ key: m, name: `${name} ${m}`, data: await oneShot((ctx, mix) => make(ctx, mix, m), 2.6) });
     lanes.push({ role, name, sounds, hits: list.filter((x) => ms.includes(x.m)).map((x) => ({ t: x.t, d: x.len || 0.25, key: x.m, v: x.vel })) });
   };
-  await notes(P.strings, 'melody', 'Cozy Strings', (ctx, mix, m) => playString(ctx, mix.voices, 0, P.strings.find((s) => s.m === m).v, m));
+  // the notes a play style made (arpeggios, strums) are the chords: their own track,
+  // apart from the strings swiped by hand, which are the melody
+  const styled = P.strings.filter((s) => s.a), byHand = P.strings.filter((s) => !s.a);
+  const string = (list) => (ctx, mix, m) => playString(ctx, mix.voices, 0, list.find((s) => s.m === m).v, m);
+  await notes(styled, 'pads', lanes.length ? 'Cozy Chord Notes' : 'Cozy Chords', string(styled));
+  await notes(byHand, 'melody', 'Cozy Melody', string(byHand));
   const beat = beatOf(take.beat);
   await notes(P.bass, 'bass', beat.groove ? `Cozy Bass (${beat.name})` : 'Cozy Bass', (ctx, mix, m) => playBassNote(ctx, mix.bass, { m, len: 0.5, vel: 1, g: !!beat.groove }, 0, beat));
   if (P.drums.length) {

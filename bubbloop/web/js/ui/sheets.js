@@ -391,7 +391,18 @@ function chord() {
 }
 
 // The sampler: record or import a sound, then play it on the bubbles.
-let recorder = null;
+let recorder = null, backing = null;
+// What plays while you record: nothing, a click on the beat, or the beat itself
+// (on headphones, or the microphone records it too). Returns a function that stops it.
+export function startBacking(how) {
+  const e = app.engine, p = app.project;
+  if (how === 'beat') { const was = e.playing; if (!was) e.play(); return () => { if (!was && e.playing) e.stop(); }; }
+  if (how !== 'click') return () => {};
+  if (e.playing) e.stop();
+  const gap = 60 / p.bpm; let next = e.now + 0.1, n = 0;
+  const id = setInterval(() => { while (next < e.now + 0.15) { e.g.click(next, n % 4 === 0); next += gap; n++; } }, 25);
+  return () => clearInterval(id);
+}
 function sampler(t) {
   const p = app.project, e = app.engine;
   t.smp = t.smp || { mode: 'keys', key: null, kit: {} };
@@ -424,6 +435,8 @@ function sampler(t) {
       <button class="pill small ${t.smp.shift === 'classic' ? 'on' : ''}" data-shift="classic">Classic: chipmunk and giant</button>
     </div>
     ${t.smp.shift === 'classic' ? '' : `<div class="field"><span>Formant</span><span class="stepper"><button data-formant="-1">−</button><span>${(t.smp.formant || 0) > 0 ? '+' : ''}${t.smp.formant || 0}</span><button data-formant="1">+</button></span><span class="sub" style="margin:0">${(t.smp.formant || 0) < 0 ? 'bigger, darker' : (t.smp.formant || 0) > 0 ? 'smaller, brighter' : 'as recorded'}</span></div>`}`}
+    <div class="field"><span>While recording</span><span style="flex:1"></span><span class="wrap" style="margin:0">${[['quiet', 'Quiet'], ['click', 'Click'], ['beat', 'Beat']].map(([k, n]) => `<button class="pill small ${(app.settings.recWith || 'quiet') === k ? 'on' : ''}" data-recwith="${k}">${n}</button>`).join('')}</span></div>
+    ${(app.settings.recWith || 'quiet') === 'quiet' ? '' : '<p class="sub" style="margin-top:0">Wear headphones, or the microphone records the speaker too.</p>'}
     <button class="pill primary" id="s-rec">${recorder ? 'Stop' : 'Record with the microphone'}</button>
     <div class="progress" ${recorder ? '' : 'hidden'}><i id="s-level"></i></div>
     <p class="sub" id="s-hot" hidden style="color:#d43d62;font-weight:700;margin-top:4px">Too loud for the mic: move back a little (it is repaired, but softer sounds best)</p>
@@ -447,16 +460,19 @@ function sampler(t) {
     });
     on(root, '[data-mode]', (b) => { t.smp.mode = b.dataset.mode; touch(); renderAll(); sampler(t); });
     on(root, '[data-root]', (b) => { setRoot(cur.id, cur.root - +b.dataset.root); sampler(t); if (e.ready) e.g.playSample(t, 1, 0, 'off', 0.9, e.now + 0.03, 0.8); });
+    on(root, '[data-recwith]', (b) => { app.settings.recWith = b.dataset.recwith; S.saveSettings(app.settings); if (!recorder) sampler(t); });
     root.querySelector('#s-rec').addEventListener('click', async () => {
       await e.wake(p);
       if (recorder) {
         const r = recorder; recorder = null;
+        if (backing) { backing(); backing = null; }
         await put(await r.stop(), kit ? `Pad ${slot + 1}` : 'My sound');
         return;
       }
       try {
-        if (e.playing) e.stop();
+        if (e.playing && (app.settings.recWith || 'quiet') === 'quiet') e.stop();
         recorder = await recordMic(e.ctx);
+        backing = startBacking(app.settings.recWith);
       } catch (err) {
         const name = err && err.name;
         toast(name === 'NotAllowedError' || name === 'SecurityError' ? 'Microphone permission is off: allow it in the app or browser settings'
