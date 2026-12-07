@@ -97,14 +97,35 @@ export async function deliver(bytes, name, mime) {
 }
 
 // ---------- handing the take to Boba Beats ----------
-// Boba builds its chords from its own scale grid, which cannot hold every
-// chord here (a ♭VII, a borrowed iv). So, like Pop Pads' drums, each sound
-// goes across as a sample: a Boba sampler track each for the chords (one
-// bubble per chord, or per note for an arpeggio or strum), the melody you
-// swiped on the strings and the bass (one bubble per note, low to high), and
-// the drums; the take becomes Boba's song, cut into its loops.
-const B_PPQ = 96, B_BAR = 384, B_COLS = 5;
+// The chords, the melody and the bass go across as notes on Boba's own
+// bubbles (its scale grid, with a sharp or flat where a note is outside
+// Boba's five-note scale), played by a Boba keyboard sampler of the Cozy
+// sound. So any of them can be switched to another Boba instrument and keep
+// the right notes. The drums go across as a kit: a bubble per drum sound.
+const B_PPQ = 96, B_BAR = 384, B_COLS = 5, B_ROWS = 5;
+const B_STEPS = { major: [0, 2, 4, 7, 9], minor: [0, 3, 5, 7, 10] };
+const B_FLOOR = { bass: 28, pads: 41, melody: 45 };
 const bid = () => Math.random().toString(36).slice(2, 10);
+
+// the octave shift that puts these notes inside the track's five rows
+function octFor(ms, role, key) {
+  const floor = B_FLOOR[role], root0 = floor + ((key - floor) % 12 + 12) % 12;
+  const lo = Math.min(...ms), hi = Math.max(...ms);
+  let oct = Math.floor((lo - root0) / 12);
+  while (oct > -2 && hi > root0 + 12 * oct + 12 * (B_ROWS - 1) + 11) oct++;   // never really happens: five octaves is a lot
+  return Math.max(-2, Math.min(2, oct));
+}
+// a MIDI note as a bubble: row, column, and a sharp or flat (a) when it is off the scale
+export function bobaCell(m, role, key, mode, oct) {
+  const steps = B_STEPS[mode] || B_STEPS.major, floor = B_FLOOR[role];
+  const root = floor + ((key - floor) % 12 + 12) % 12 + 12 * oct;
+  let best = null;
+  for (let r = 0; r < B_ROWS; r++) for (let c = 0; c < B_COLS; c++) {
+    const a = m - (root + 12 * r + steps[c]);
+    if (!best || Math.abs(a) < Math.abs(best.a) || (Math.abs(a) === Math.abs(best.a) && a > 0)) best = { r, c, a };
+  }
+  return best;
+}
 
 // one sound, alone, as a mono one-shot (with the room it has in the mix)
 async function oneShot(play, secs) {
@@ -126,57 +147,67 @@ function pack(sounds) {
     for (let i = 0; i < pcm.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(s.data[i] * g * 32767)));
     const bytes = new Uint8Array(pcm.buffer); let str = '';
     for (let i = 0; i < bytes.length; i += 0x8000) str += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    return { name: s.name, root: 60, pitched: false, sr: SR, pcm: btoa(str) };
+    return { name: s.name, root: s.root ?? 60, pitched: s.root != null, sr: SR, pcm: btoa(str) };
   });
 }
+// the middle note of a list: the one sampled, so the rest are bent as little as possible
+const middle = (ms) => [...ms].sort((a, b) => a - b)[ms.length >> 1];
 
 export async function bobaSong(take) {
   const P = performance(take), ticks = (s) => Math.round(s * take.bpm / 60 * B_PPQ);
-  const lanes = [];   // { role, name, sounds: [{ key, name, data }], hits: [{ t, d, key, v }] }
-  // the chords: one bubble per chord, as long as it was usually held
-  // (an auto-style's chords are left out: their notes come across as strings)
-  P.chords = P.chords.filter((c) => !c.q);
-  if (P.chords.length) {
-    const keys = [...new Set(P.chords.map((c) => `${c.label}|${c.v}`))].slice(0, 25);
-    const sounds = [];
-    for (const key of keys) {
-      const c = P.chords.find((x) => `${x.label}|${x.v}` === key), held = Math.min(3, Math.max(0.6, c.end - c.t));
-      sounds.push({ key, name: c.label, data: await oneShot((ctx, mix) => playChord(ctx, mix.voices, 0, c.v, c.notes).release(held), held + 2.2) });
-    }
-    lanes.push({ role: 'pads', name: 'Cozy Chords', sounds, hits: P.chords.map((c) => ({ t: c.t, d: c.end - c.t, key: `${c.label}|${c.v}` })) });
-  }
-  // the strings and the bass: one bubble per note, low to high
-  const notes = async (list, role, name, make) => {
-    if (!list.length) return;
-    const ms = [...new Set(list.map((x) => x.m))].sort((a, b) => a - b).slice(0, 25), sounds = [];
-    for (const m of ms) sounds.push({ key: m, name: `${name} ${m}`, data: await oneShot((ctx, mix) => make(ctx, mix, m), 2.6) });
-    lanes.push({ role, name, sounds, hits: list.filter((x) => ms.includes(x.m)).map((x) => ({ t: x.t, d: x.len || 0.25, key: x.m, v: x.vel })) });
+  const key = take.key ?? 0, mode = take.mode === 'minor' ? 'minor' : 'major';
+  // lanes: { role, name, sound: { name, data, root } (a keyboard), or sounds (a kit), hits: [{ t, d, m | key, v }] }
+  const lanes = [];
+  const keys = async (role, name, hits, make) => {
+    if (!hits.length) return;
+    const m = middle(hits.map((h) => h.m));
+    lanes.push({ role, name, hits, oct: octFor(hits.map((h) => h.m), role, key), sound: { name, root: m, data: await oneShot((ctx, mix) => make(ctx, mix, m), 2.6) } });
   };
-  // the notes a play style made (arpeggios, strums) are the chords: their own track,
-  // apart from the strings swiped by hand, which are the melody
+  // the chords: every note of each chord, held as long as it was
+  // (an auto-style's chords are left out: their notes are the next track)
+  const held = P.chords.filter((c) => !c.q);
+  if (held.length) {
+    const v = held[0].v;
+    await keys('pads', 'Cozy Chords', held.flatMap((c) => c.notes.map((m) => ({ t: c.t, d: c.end - c.t, m, v: 0.8 }))),
+      (ctx, mix, m) => playChord(ctx, mix.voices, 0, v, [m]).release(1.6));
+  }
+  // the notes a play style made (arpeggios, strums) are the chords too; the strings swiped by hand are the melody
   const styled = P.strings.filter((s) => s.a), byHand = P.strings.filter((s) => !s.a);
-  const string = (list) => (ctx, mix, m) => playString(ctx, mix.voices, 0, list.find((s) => s.m === m).v, m);
-  await notes(styled, 'pads', lanes.length ? 'Cozy Chord Notes' : 'Cozy Chords', string(styled));
-  await notes(byHand, 'melody', 'Cozy Melody', string(byHand));
+  const string = (list) => (ctx, mix, m) => playString(ctx, mix.voices, 0, list[0].v, m);
+  const asHits = (list) => list.map((x) => ({ t: x.t, d: x.len || 0.25, m: x.m, v: x.vel }));
+  await keys('pads', lanes.length ? 'Cozy Chord Notes' : 'Cozy Chords', asHits(styled), string(styled));
+  await keys('melody', 'Cozy Melody', asHits(byHand), string(byHand));
   const beat = beatOf(take.beat);
-  await notes(P.bass, 'bass', beat.groove ? `Cozy Bass (${beat.name})` : 'Cozy Bass', (ctx, mix, m) => playBassNote(ctx, mix.bass, { m, len: 0.5, vel: 1, g: !!beat.groove }, 0, beat));
+  await keys('bass', beat.groove ? `Cozy Bass (${beat.name})` : 'Cozy Bass', P.bass.map((x) => ({ t: x.t, d: x.len || 0.5, m: x.m, v: x.vel ?? 1 })),
+    (ctx, mix, m) => playBassNote(ctx, mix.bass, { m, len: 0.5, vel: 1, g: !!beat.groove }, 0, beat));
   if (P.drums.length) {
     // each drum sound once (a groove's drums by their own names), as Boba's bubbles
     const keyOf = (d) => (d.kind === 'g' ? `g${d.d}` : d.kind), seen = new Map();
     for (const d of P.drums) if (!seen.has(keyOf(d))) seen.set(keyOf(d), d);
     const sounds = [];
-    for (const [key, d] of [...seen].slice(0, 25)) sounds.push({ key, name: d.kind === 'g' ? beat.groove.names[d.d] : key, data: await oneShot((ctx, mix) => playDrum(ctx, mix.drums, { ...d, vel: 1 }, 0, beat), 2) });
+    for (const [k, d] of [...seen].slice(0, 25)) sounds.push({ key: k, name: d.kind === 'g' ? beat.groove.names[d.d] : k, data: await oneShot((ctx, mix) => playDrum(ctx, mix.drums, { ...d, vel: 1 }, 0, beat), 2) });
     lanes.push({ role: 'drums', name: beat.groove ? beat.name : 'Cozy Beat', sounds, hits: P.drums.filter((d) => sounds.some((x) => x.key === keyOf(d))).map((d) => ({ t: d.t, d: 0.1, key: keyOf(d), v: Math.min(1, d.vel) })) });
   }
   // every sound, levelled together
-  const all = lanes.flatMap((l) => l.sounds), packed = pack(all), samples = {};
-  const track = (role, name, kit) => ({ id: bid(), role, name, inst: 'sampler', vol: 0.9, pan: 0, oct: 0, rev: 0, dly: 0, chord: 'off', smp: { mode: 'kit', key: null, kit } });
+  const all = lanes.flatMap((l) => l.sound ? [l.sound] : l.sounds), packed = pack(all), samples = {};
   let k = 0;
   const tracks = lanes.map((l) => {
-    const kit = {};
-    l.sounds.forEach((s, slot) => { const id = 's' + bid(); samples[id] = packed[k++]; kit[slot] = id; s.slot = slot; });
-    return track(l.role, l.name, kit);
+    const t = { id: bid(), role: l.role, name: l.name, inst: 'sampler', vol: 0.9, pan: 0, oct: l.oct || 0, rev: 0, dly: 0, chord: 'off' };
+    if (l.sound) {
+      const id = 's' + bid(); samples[id] = packed[k++];
+      t.smp = { mode: 'keys', key: id, kit: {}, shift: 'classic' };    // bent like a keyboard sampler, as Cozy's own strings are
+    } else {
+      const kit = {};
+      l.sounds.forEach((s, slot) => { const id = 's' + bid(); samples[id] = packed[k++]; kit[slot] = id; s.slot = slot; });
+      t.smp = { mode: 'kit', key: null, kit };
+    }
+    return t;
   });
+  const cellOf = (l, h) => {
+    if (l.sound) return bobaCell(h.m, l.role, key, mode, l.oct);
+    const slot = l.sounds.find((s) => s.key === h.key).slot;
+    return { r: Math.floor(slot / B_COLS), c: slot % B_COLS, a: 0 };
+  };
   // the take, cut into Boba's loops: 8 bars at a time, the last one as short as fits
   const total = ticks(take.dur), sections = [], blocks = [];
   for (let at = 0; at < total && sections.length < 8;) {
@@ -185,8 +216,8 @@ export async function bobaSong(take) {
     lanes.forEach((l, li) => {
       for (const h of l.hits) {
         const t = ticks(h.t) - at; if (t < 0 || t >= len) continue;
-        const slot = l.sounds.find((s) => s.key === h.key).slot;
-        ev[tracks[li].id].push({ t, d: Math.max(4, Math.min(len - t, ticks(h.d))), r: Math.floor(slot / B_COLS), c: slot % B_COLS, v: Math.min(1, 0.85 * (h.v || 1)) });
+        const { r, c, a } = cellOf(l, h);
+        ev[tracks[li].id].push({ t, d: Math.max(4, Math.min(len - t, ticks(h.d))), r, c, v: Math.min(1, 0.85 * (h.v || 1)), ...(a ? { a } : {}) });
       }
     });
     for (const list of Object.values(ev)) list.sort((a, b) => a.t - b.t);
@@ -196,8 +227,8 @@ export async function bobaSong(take) {
   }
   const now = Date.now();
   return {
-    v: 1, id: bid(), name: `Cozy Chords in ${KEY_NAMES[take.key ?? 0]} ${take.mode || 'major'}`, created: now, modified: now,
-    bpm: take.bpm, swing: beatOf(take.beat).swing ? 0.3 : 0, key: take.key ?? 0, scale: take.mode === 'minor' ? 'minor' : 'major', quant: B_PPQ / 4, metro: false, master: 'cozy',
+    v: 1, id: bid(), name: `Cozy Chords in ${KEY_NAMES[key]} ${mode}`, created: now, modified: now,
+    bpm: take.bpm, swing: beat.swing ? 0.3 : 0, key, scale: mode, quant: B_PPQ / 4, metro: false, master: 'cozy',
     tracks, sections, cur: 0, song: sections.length > 1 ? blocks : [], latch: {}, space: { rev: 'hall', dly: 'ping' },
     samples,
   };

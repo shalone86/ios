@@ -90,8 +90,8 @@ const drumNotes = new Set(); for (let i = 0; i < mid.length - 2; i++) if (mid[i]
 check(looping && /max_volume: -[0-9.]+ dB/.test(vol) && drumNotes.has(36) && drumNotes.has(38) && drumNotes.has(42), `it loops live, and saves: a loop WAV (${vol.split(':').pop().trim()} peak), MIDI with the GM drums ${[...drumNotes].sort().join(', ')}`);
 await Promise.all([page.waitForURL(/\/boba\//, { timeout: 60000 }), page.click('[data-boba]')]);
 await page.waitForFunction(() => window.bubbloop && window.bubbloop.project, null, { timeout: 30000 });
-const boba = await page.evaluate(() => window.bubbloop.project.tracks.filter((t) => t.smp).map((t) => `${t.name}:${Object.keys(t.smp.kit).length}`).join(' '));
-check(/Cozy Chords:2/.test(boba) && /Cozy Bass \(Lime groove\):\d+/.test(boba) && /Lime groove:3/.test(boba), `and on to Boba: ${boba}`);
+const boba = await page.evaluate(() => window.bubbloop.project.tracks.filter((t) => t.smp).map((t) => `${t.name}:${t.smp.mode === "keys" ? "keys" : Object.keys(t.smp.kit).length}`).join(' '));
+check(/Cozy Chords:keys/.test(boba) && /Cozy Bass \(Lime groove\):keys/.test(boba) && /Lime groove:3/.test(boba), `and on to Boba: ${boba}`);
 
 // removing it from the Beat menu
 await page.goto(`${base}/chords/`); await page.evaluate(() => window.cozy.start()); await page.waitForFunction(() => window.cozy.eng);

@@ -268,6 +268,32 @@ const split = await page.evaluate(async () => {
 check(split.arp > 0 && split.hand > 0 && split.tracks[0] === `Cozy Chords(pads):${split.arp}` && split.tracks[1] === `Cozy Melody(melody):${split.hand}` && split.midi,
   `an arpeggio take splits for Boba (and MIDI): ${split.tracks.join(', ')}`);
 
+// Boba plays the same notes with any instrument: each one, worked out by Boba's own
+// grid, is the note Cozy played (in C major and in a minor key with borrowed chords)
+const same = await page.evaluate(async () => {
+  const { restyle, performance } = await import('/chords/js/engine.js'), { bobaSong } = await import('/chords/js/export.js');
+  const { cellNotes } = await import('/boba/js/theory.js');
+  const out = [];
+  for (const [key, mode, style] of [[0, 'major', 'chord'], [0, 'major', 'up'], [9, 'minor', 'strum'], [3, 'minor', 'chord']]) {
+    const t = restyle({ ...window.cozy.take, key, mode }, 'omni', style);
+    // the take's notes moved into this key
+    const shift = key; t.ev = t.ev.map((e) => e.k === 'c' ? { ...e, n: e.n.map((m) => m + shift) } : e.k === 's' ? { ...e, m: e.m + shift } : e);
+    const P = performance(t), b = await bobaSong(t);
+    const want = {
+      'Cozy Chords': [...P.chords.filter((c) => !c.q).flatMap((c) => c.notes), ...(P.chords.some((c) => !c.q) ? [] : P.strings.filter((x) => x.a).map((x) => x.m))],
+      'Cozy Melody': P.strings.filter((x) => !x.a).map((x) => x.m),
+    };
+    for (const tr of b.tracks.filter((x) => want[x.name])) {
+      tr.inst = 'piano';     // another instrument: the notes don't depend on it
+      const got = b.sections.flatMap((sec) => sec.ev[tr.id].map((e) => cellNotes(b, tr, e.r, e.c, 'off', e.a || 0)[0]));
+      const a = [...got].sort((x, y) => x - y).join(), w = [...want[tr.name]].sort((x, y) => x - y).join();
+      out.push({ what: `${tr.name} ${key}/${mode}/${style}`, ok: a === w && tr.smp.mode === 'keys', n: got.length });
+    }
+  }
+  return out;
+});
+check(same.length >= 6 && same.every((x) => x.ok), `Boba gets real notes, right with any instrument: ${same.map((x) => `${x.what} ${x.ok ? '✓' : '✗'}${x.n}`).join(', ')}`);
+
 // the hand-over: Boba opens with the take as sampler tracks
 await Promise.all([page.waitForURL(/\/boba\//, { timeout: 30000 }), page.click('[data-boba]')]);
 await page.waitForFunction(() => window.bubbloop && window.bubbloop.project, null, { timeout: 30000 });
@@ -277,7 +303,7 @@ const boba = await page.evaluate(() => {
   const p = window.bubbloop.project;
   return { name: p.name, bpm: p.bpm, tracks: p.tracks.map((t) => `${t.name}(${t.role}):${t.smp ? Object.keys(t.smp.kit).length : '-'}`), bars: p.sections.map((s) => s.bars).join(), hits: p.tracks.map((t) => p.sections.reduce((n, s) => n + s.ev[t.id].length, 0)) };
 });
-check(boba.name === 'Cozy Chords in C major' && boba.bpm === 150 && /^Cozy Chords\(pads\):2 Cozy Melody\(melody\):\d+ Cozy Bass\(bass\):\d+ Cozy Beat\(drums\):3$/.test(boba.tracks.join(' ')) && boba.bars === '4' && boba.hits[0] >= 2,
+check(boba.name === 'Cozy Chords in C major' && boba.bpm === 150 && /^Cozy Chords\(pads\):0 Cozy Melody\(melody\):0 Cozy Bass\(bass\):0 Cozy Beat\(drums\):3$/.test(boba.tracks.join(' ')) && boba.bars === '4' && boba.hits[0] >= 2,
   `Send to Boba: ${boba.name}, ${boba.tracks.join(', ')}, one ${boba.bars}-bar loop (${boba.hits.join('/')} notes)`);
 
 // fits the screen: small phone, big phone, laptop
