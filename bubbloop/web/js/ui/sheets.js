@@ -713,6 +713,9 @@ function track(t) {
       <button class="pill" data-act="clear">Clear this loop</button>
       <button class="pill danger" data-act="del">${icon('trash')}Remove track</button>
     </div>
+    ${(t.role === 'pads' || t.role === 'melody') && !isNative ? `<h3 style="margin-top:16px">With a sister app</h3>
+    <div class="wrap"><button class="pill" data-act="cozy">Add chords in Cozy ↗</button></div>
+    <p class="sub">Cozy Chords opens in this song's key and tempo, with this loop playing as its beat. Record a take, then ↩ Boba brings it back here as new tracks.</p>` : ''}
   `, (root) => {
     const name = root.querySelector('#k-name');
     name.addEventListener('input', () => { t.name = name.value.trim() || 'Track'; renderAll(); touch(); });
@@ -721,6 +724,13 @@ function track(t) {
       if (act === 'inst') instrument(t);
       else if (act === 'duck') { t.duck = !t.duck ? 0.6 : t.duck < 1 ? 1 : 0; touch(); track(t); toast(t.duck ? 'Dips every time a kick lands' : 'Ducking off'); }
       else if (act === 'grooves') { selectTrack(t.id); grooves(); }
+      else if (act === 'cozy') {
+        if (S.sectionIsEmpty(p.sections[p.cur])) { toast('Make a loop first: Cozy plays it as its beat'); return; }
+        b.disabled = true; b.textContent = 'Getting the loop ready…';
+        if (app.engine.playing) app.engine.stop();
+        S.saveProject(p);
+        import('./sister.js').then((m) => m.toCozy(p, t)).catch((e) => { b.disabled = false; b.textContent = 'Add chords in Cozy ↗'; toast(`Could not do that: ${e.message}`); });
+      }
       else if (act === 'left' || act === 'right') { if (S.moveTrack(p, t.id, act === 'left' ? -1 : 1)) { renderAll(); touch(); } }
       else if (act === 'snap') { S.quantizeTrack(p, p.cur, t.id, p.quant || STEP); afterEdit(); closeSheet(); toast('Snapped to the grid'); }
       else if (act === 'clear') { S.clearTrack(p, p.cur, t.id); afterEdit(); closeSheet(); toast(`${t.name} cleared`); }

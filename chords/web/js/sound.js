@@ -213,5 +213,7 @@ export function makeMix(ctx, dest = ctx.destination) {
   voices.connect(master); bass.connect(master); drums.connect(master);
   voices.connect(send).connect(room); drums.connect(dsend).connect(room); room.connect(back).connect(master);
   master.connect(comp).connect(limit).connect(dest);
+  // a loop brought from Boba Beats is mixed and mastered already: no room, no squeeze
+  drums.backing = G(0.6); drums.backing.connect(limit);
   return { voices, bass, drums, master, limit };
 }

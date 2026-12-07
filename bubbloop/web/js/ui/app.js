@@ -13,6 +13,7 @@ import { mountIcons, icon, FACE, mascot, ROLE_COLOR, ROLE_COLOR_LO, FX_ART } fro
 import { Particles } from './particles.js';
 import { openSheets, closeSheet, sheetIsOpen, startBacking } from './sheets.js';
 import { tips, unlockAudio } from '../tips.js';
+import { takeFromCozy } from './sister.js';
 
 const tip = tips('boba');
 
@@ -1212,9 +1213,10 @@ export function afterStructureChange(resync = true) {
 // IndexedDB and is opened as a new song when Boba starts with ?from=pop.
 // A song handed over by a sister app on this site (Pop Pads, Cozy Chords):
 // it waits in IndexedDB under the app's name, given as ?from=pop or ?from=chords.
+let backFromCozy = null;
 async function fromPopPads() {
   const from = new URLSearchParams(location.search).get('from');
-  if (!['pop', 'chords'].includes(from)) return null;
+  if (!['pop', 'chords', 'chords-back'].includes(from)) return null;
   try { history.replaceState(null, '', location.pathname); } catch (e) { /* fine */ }
   const file = await new Promise((resolve) => {
     try {
@@ -1229,6 +1231,13 @@ async function fromPopPads() {
     } catch (e) { resolve(null); }
   });
   if (!file) return null;
+  // a take coming back from Cozy Chords goes into the song it was made for
+  if (from === 'chords-back') {
+    const r = await takeFromCozy(file);
+    if (r) { backFromCozy = r; return r.project; }
+    toast('That song is not on this device any more', 3000);
+    return null;
+  }
   await unpackSamples(file.samples);
   delete file.samples;
   const p = S.repair(file);
@@ -1250,7 +1259,7 @@ async function boot() {
   $('logo-bubbles').innerHTML = [0, 1, 2, 3, 4].map((i) => `<div class="bub hue-${i}" style="--bob:${2.600 + i * 0.4}s;--delay:${-i * 0.7}s"><div class="orb"><div class="face">${FACE}</div></div></div>`).join('');
   const popped = await fromPopPads().catch(() => null);
   app.project = popped || S.loadLast() || S.newProject();
-  app.trackId = popped ? popped.tracks[0].id : (app.project.tracks.find((t) => t.role === 'melody') || app.project.tracks[0]).id;
+  app.trackId = backFromCozy && backFromCozy.added.length ? backFromCozy.added[0].id : popped ? popped.tracks[0].id : (app.project.tracks.find((t) => t.role === 'melody') || app.project.tracks[0]).id;
   engine.tapOffset = (app.settings.tapOffset || 0) / 1000;
   engine.smooth = app.settings.smooth || 'auto';
   engine.small = smallSpeakers(app.settings);
@@ -1270,7 +1279,8 @@ async function boot() {
   el.splash.classList.add('gone');
   unlockAudio(() => engine.ctx);
   tip.glow('#grid .cell.root .orb', '#grid .cell');
-  if (popped) toast('Your Pop Pads beat is in: the drums are the Pop Pads track', 4000);
+  if (backFromCozy) toast(backFromCozy.added.length ? `Your Cozy take is in, in loop ${backFromCozy.label}: ${backFromCozy.added.map((t) => t.name).join(', ')}` : `Your Cozy take is in loop ${backFromCozy.label}`, 4500);
+  else if (popped) toast('Your Pop Pads beat is in: the drums are the Pop Pads track', 4000);
   window.bubbloop = app;       // handy for tests and tinkering
   goOffline();
 }

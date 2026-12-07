@@ -1,6 +1,6 @@
 // Service worker: keeps a copy of the app so it opens with no signal, like
 // an installed app. VERSION and FILES are written by tools/make-web.mjs.
-const VERSION = 'c296ffff13';
+const VERSION = 'f06dc810ee';
 const FILES = [
   "./",
   "css/app.css",
@@ -44,6 +44,7 @@ const FILES = [
   "js/ui/art.js",
   "js/ui/particles.js",
   "js/ui/sheets.js",
+  "js/ui/sister.js",
   "manifest.webmanifest",
   "vendor/lamejs.js"
 ];

@@ -62,7 +62,7 @@ export function takeMidi(take) {
       ...P.strings.filter((s) => s.a).flatMap((s) => [[tick(s.t), 0x90, s.m, Math.round(70 + 40 * Math.min(1, s.vel) - 10)], [tick(s.t) + (s.len ? Math.max(2, tick(s.len)) : PPQ / 2), 0x80, s.m, 0]])] },
     { name: 'Melody', ch: 1, ev: P.strings.filter((s) => !s.a).flatMap((s) => [[tick(s.t), 0x91, s.m, Math.round(70 + 40 * Math.min(1, s.vel) - 10)], [tick(s.t) + (s.len ? Math.max(2, tick(s.len)) : PPQ / 2), 0x81, s.m, 0]]) },
     { name: 'Bass', ch: 2, ev: P.bass.flatMap((b) => [[tick(b.t), 0x92, b.m, 95], [Math.max(tick(b.t) + 2, tick(b.t + b.len)), 0x82, b.m, 0]]) },
-    { name: `Drums (${beatOf(take.beat).name})`, ch: 9, ev: P.drums.flatMap((d) => { const n = d.kind === 'g' ? beatOf(take.beat).groove.gm[d.d] : GM[d.kind]; return [[tick(d.t), 0x99, n, Math.round(100 * Math.min(1, d.vel))], [tick(d.t) + PPQ / 8, 0x89, n, 0]]; }) },
+    { name: `Drums (${beatOf(take.beat).name})`, ch: 9, ev: P.drums.filter((d) => d.kind !== 'b').flatMap((d) => { const n = d.kind === 'g' ? beatOf(take.beat).groove.gm[d.d] : GM[d.kind]; return [[tick(d.t), 0x99, n, Math.round(100 * Math.min(1, d.vel))], [tick(d.t) + PPQ / 8, 0x89, n, 0]]; }) },
   ].filter((l) => l.ev.length);
   const chunk = (bytes) => [0x4d, 0x54, 0x72, 0x6b, (bytes.length >>> 24) & 255, (bytes.length >> 16) & 255, (bytes.length >> 8) & 255, bytes.length & 255, ...bytes];
   const track = (lane, first) => {
@@ -120,7 +120,7 @@ function octFor(ms, role, key) {
 }
 // a MIDI note as a bubble: row, column, and a sharp or flat (a) when it is off the scale
 export function bobaCell(m, role, key, mode, oct) {
-  const steps = B_STEPS[mode] || B_STEPS.major, floor = B_FLOOR[role];
+  const steps = Array.isArray(mode) ? mode : B_STEPS[mode] || B_STEPS.major, floor = B_FLOOR[role];
   const root = floor + ((key - floor) % 12 + 12) % 12 + 12 * oct;
   let best = null;
   for (let r = 0; r < B_ROWS; r++) for (let c = 0; c < B_COLS; c++) {
@@ -156,9 +156,11 @@ function pack(sounds) {
 // the middle note of a list: the one sampled, so the rest are bent as little as possible
 const middle = (ms) => [...ms].sort((a, b) => a - b)[ms.length >> 1];
 
-export async function bobaSong(take) {
+// grid: { key, steps } to place the notes on a Boba song's own grid (its key
+// and five-note scale), when the take goes back into that song
+export async function bobaSong(take, grid = null) {
   const P = performance(take), ticks = (s) => Math.round(s * take.bpm / 60 * B_PPQ);
-  const key = take.key ?? 0, mode = take.mode === 'minor' ? 'minor' : 'major';
+  const key = grid ? grid.key : take.key ?? 0, mode = grid ? grid.steps : take.mode === 'minor' ? 'minor' : 'major';
   // lanes: { role, name, sound: { name, data, root } (a keyboard), or sounds (a kit), hits: [{ t, d, m | key, v }] }
   const lanes = [];
   const keys = async (role, name, hits, make) => {
@@ -183,6 +185,7 @@ export async function bobaSong(take) {
   const beat = beatOf(take.beat);
   await keys('bass', beat.groove ? `Cozy Bass (${beat.name})` : 'Cozy Bass', P.bass.map((x) => ({ t: x.t, d: x.len || 0.5, m: x.m, v: x.vel ?? 1 })),
     (ctx, mix, m) => playBassNote(ctx, mix.bass, { m, len: 0.5, vel: 1, g: !!beat.groove }, 0, beat));
+  P.drums = P.drums.filter((d) => d.kind !== 'b');     // a loop from Boba is Boba's already
   if (P.drums.length) {
     // each drum sound once (a groove's drums by their own names), on the bubble
     // of the Boba drum it is (kick on Boom, snare on Crack, hat on Tick...), so
@@ -253,16 +256,34 @@ export async function bobaSong(take) {
 
 // The website: the apps share this site's storage, so the song waits in
 // IndexedDB and Boba picks it up when it opens with ?from=chords.
-export function handOff(file) {
+export function handOff(file, key = 'chords') {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open('bubble-handoff', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('songs');
     req.onerror = () => reject(req.error);
     req.onsuccess = () => {
       const tx = req.result.transaction('songs', 'readwrite');
-      tx.objectStore('songs').put({ file, at: Date.now() }, 'chords');
+      tx.objectStore('songs').put({ file, at: Date.now() }, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     };
   });
+}
+
+// ---------- back into the Boba song this loop came from ----------
+// The take's chords and melody as Boba tracks (keyboard samplers of the
+// Cozy sounds, notes on that song's own grid), with every note in ticks from
+// the top of the take; Boba adds them to the song and section it sent.
+//   from: what Boba sent ({ song, sec, track, key, steps })
+export async function bobaTake(take, from) {
+  const song = await bobaSong(take, { key: from.key, steps: from.steps });
+  const tracks = song.tracks.filter((t) => t.role !== 'drums'), ev = Object.fromEntries(tracks.map((t) => [t.id, []]));
+  let at = 0;
+  for (const sec of song.sections) {
+    for (const t of tracks) for (const e of sec.ev[t.id] || []) ev[t.id].push({ ...e, t: e.t + at });
+    at += sec.bars * B_BAR;
+  }
+  const keep = new Set(tracks.map((t) => t.smp && t.smp.key));
+  const samples = Object.fromEntries(Object.entries(song.samples).filter(([id]) => keep.has(id)));
+  return { v: 1, from: 'chords', song: from.song, sec: from.sec, track: from.track, bars: take.bars, tracks, ev, samples };
 }

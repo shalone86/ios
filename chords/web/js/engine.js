@@ -81,6 +81,18 @@ export function addGroove(id, g) {
   GROOVES.set(id, beat);
   return beat;
 }
+// ---------- a loop brought from Boba Beats ----------
+// The section's audio, played from the top of every pass, in place of the
+// beat: Cozy keeps time with it, and adds no drums or bass of its own.
+//   b: { name, bars, bpm, sr, L, R (Int16Array) }
+export function addBacking(id, b) {
+  const n = Math.round(b.bars * 4 * 60 / b.bpm * b.sr), buf = new AudioBuffer({ length: n, sampleRate: b.sr, numberOfChannels: 2 });
+  [b.L, b.R].forEach((pcm, c) => { const d = new Float32Array(n); for (let i = 0; i < Math.min(n, pcm.length); i++) d[i] = pcm[i] / 32768; buf.copyToChannel(d, c); });
+  const beat = { id, name: b.name, hint: `from Boba Beats · its ${b.bars}-bar loop at ${b.bpm} bpm`, steps: 16, swing: 0, bpm: b.bpm,
+    backing: { cyc: b.bars * 16, bars: b.bars, buf } };
+  GROOVES.set(id, beat);
+  return beat;
+}
 export const beatOf = (id) => BEATS.find((b) => b.id === id) || GROOVES.get(id) || BEATS[0];
 const stepDur = (bpm) => 60 / bpm / 4;
 
@@ -89,6 +101,10 @@ const stepDur = (bpm) => 60 / bpm / 4;
 // The live beat, the looping take and the saved files all use this, so they agree.
 function stepSounds(beat, n, bpm, chord) {
   const sd = stepDur(bpm), out = { drums: [], bass: [] };
+  if (beat.backing) {
+    if ((((n % beat.backing.cyc) + beat.backing.cyc) % beat.backing.cyc) === 0) out.drums.push({ dt: 0, kind: 'b', vel: 1 });
+    return out;
+  }
   if (beat.groove) {
     const G = beat.groove, gs = ((n % G.cyc) + G.cyc) % G.cyc;
     for (const h of G.hits[gs]) for (let j = 0; j < h.rep; j++) out.drums.push({ dt: (h.nudge || 0) * sd + (j * sd) / h.rep, kind: 'g', d: h.d, vel: Math.pow(0.85, j) });
@@ -121,7 +137,8 @@ function playSample(ctx, out, buf, t, vel, len = 0) {
 }
 // a drum hit or a bass note from stepSounds, on its way to the speakers
 export function playDrum(ctx, out, x, t, beat) {
-  if (x.kind === 'g') { if (beat.groove) playSample(ctx, out, beat.groove.drums[x.d], t, GROOVE_DRUMS * x.vel); }
+  if (x.kind === 'b') { if (beat.backing) playSample(ctx, out.backing || out, beat.backing.buf, t, x.vel); }
+  else if (x.kind === 'g') { if (beat.groove) playSample(ctx, out, beat.groove.drums[x.d], t, GROOVE_DRUMS * x.vel); }
   else DRUMS[x.kind](ctx, out, t, x.vel);
 }
 export function playBassNote(ctx, out, x, t, beat) {
@@ -305,7 +322,9 @@ export class Cozy {
     this.stopTake();
     const t0 = at != null ? at : this.ctx.currentTime + 0.03;
     const G = (dest) => { const g = this.ctx.createGain(); g.connect(dest); return g; };
-    this.loop = { take, P: performance(take), t0, upto: t0, bus: { voices: G(this.mix.voices), bass: G(this.mix.bass), drums: G(this.mix.drums) } };
+    const bus = { voices: G(this.mix.voices), bass: G(this.mix.bass), drums: G(this.mix.drums), backing: G(this.mix.drums.backing) };
+    bus.drums.backing = bus.backing;
+    this.loop = { take, P: performance(take), t0, upto: t0, bus };
     this.ensureClock(); this.loopPump();
     return t0;
   }
@@ -344,10 +363,13 @@ export class Cozy {
   record({ bars = 4, dub = null } = {}) {
     this.wake();
     if (dub) { this.stop(); this.bpm = dub.bpm; this.beat = dub.beat; bars = dub.bars; }
-    const steps = beatOf(this.beat).steps || 16, bar = stepDur(this.bpm) * steps;
+    const B = beatOf(this.beat), steps = B.steps || 16, bar = stepDur(this.bpm) * steps;
+    // over a loop from Boba: at least the loop's length, starting at its top, so the take lines up with it
+    const unit = B.backing ? bar * B.backing.bars : bar;
+    if (B.backing) bars = Math.max(bars, B.backing.bars);
     let start;
     if (!this.playing) start = this.play(true);
-    else start = this.t0 + Math.ceil((this.ctx.currentTime - this.t0) / bar) * bar;
+    else start = this.t0 + Math.ceil((this.ctx.currentTime - this.t0) / unit) * unit;
     this.rec = { start, end: start + bars * bar, bars, dub, ev: [] };
     // the chord already on is part of the take from its first moment (not when dubbing)
     if (this.chord && !dub) this.rec.ev.push({ t: 0, k: 'c', i: this.idx, ch: { root: this.chord.root, shape: this.chord.shape, label: this.chord.label }, n: chordNotes(this.chord), v: this.voice, carried: true });

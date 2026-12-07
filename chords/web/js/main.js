@@ -2,7 +2,7 @@
 // beat with a bass that follows the chords, a take you can record, and
 // saves for sharing, for Logic, and for Boba Beats.
 
-import { Cozy, BEATS, GROOVES, STYLES, beatOf, retune, restyle, addGroove } from './engine.js';
+import { Cozy, BEATS, GROOVES, STYLES, beatOf, retune, restyle, addGroove, addBacking } from './engine.js';
 import { VOICES, playString, playChord } from './sound.js';
 import { KEY_NAMES, SHAPE_ORDER, SHAPE_NAMES, chordsOf, chordNotes, stringNotes } from './theory.js';
 import { offer, install, goOffline } from './install.js';
@@ -378,16 +378,20 @@ function editChord(i) {
 function openBeats() {
   const grooves = [...GROOVES.values()];
   openSheet(`<h3>Beat</h3><p class="note">Soft drums, and a bass that follows your chords. Picking one starts it; ■ stops it.</p>${BEATS.map((b) => `<button class="big ${b.id === S.beat ? 'on' : ''}" data-b="${b.id}"><span>${b.name}<small>${b.hint}</small></span></button>`).join('')}
-  <h4>Grooves from Pop Pads</h4>
+  <h4>Grooves from Pop Pads${[...GROOVES.values()].some((b) => b.backing) ? ' and loops from Boba Beats' : ''}</h4>
   ${grooves.length ? grooves.map((b) => `<div class="row" style="flex-wrap:nowrap;align-items:center;gap:6px"><button class="big ${b.id === S.beat ? 'on' : ''}" data-b="${b.id}" style="flex:1"><span>${b.name}<small>${b.hint}</small></span></button><button class="chip icon" data-del="${b.id}" aria-label="Remove ${b.name}" style="margin-bottom:8px">✕</button></div>`).join('') : '<p class="note">In Pop Pads, make a beat, then ☰ → Send to Cozy Chords: it shows up here, with that kit\'s bass playing under your chords.</p>'}`, (r) => r.onclick = async (e) => {
     const x = e.target.closest('[data-del]');
     if (x) {
       const id = x.dataset.del; GROOVES.delete(id); forgetGroove(id);
+      if (boba() && boba().beat === id) { keep('cozy.boba', null); drawBoba(); }
       if (S.beat === id) { S.beat = 'none'; save(); if (eng) { eng.beat = 'none'; if (eng.playing && !eng.rec) { eng.stop(); setPlaying(false); } } }
       drawChords(); closeSheet(); openBeats(); toast('groove removed'); return;
     }
     const b = e.target.closest('[data-b]'); if (!b) return;
-    S.beat = b.dataset.b; save(); await start(); eng.beat = S.beat; drawChords();
+    S.beat = b.dataset.b;
+    const B = beatOf(S.beat);
+    if (B.backing) { S.bpm = B.bpm; S.bars = Math.max(S.bars, [4, 8, 16].find((n) => n >= B.backing.bars)); drawRecChip(); }
+    save(); await start(); eng.beat = S.beat; eng.bpm = S.bpm; drawChords();
     r.querySelectorAll('[data-b]').forEach((x) => x.classList.toggle('on', x === b));
     if (S.beat === 'none' && eng.playing && !eng.rec) { eng.stop(); setPlaying(false); }
     else if (S.beat !== 'none' && !eng.playing) { stopTake(); eng.play(); setPlaying(true); }
@@ -405,7 +409,7 @@ async function forgetGroove(id) { try { const db = await grooveDb(); db.transact
 async function loadGrooves() {
   try {
     const db = await grooveDb();
-    await new Promise((res) => { const req = db.transaction('grooves').objectStore('grooves').openCursor(); req.onsuccess = () => { const c = req.result; if (!c) { res(); return; } try { addGroove(c.key, c.value); } catch (e) { /* a broken one is skipped */ } c.continue(); }; req.onerror = () => res(); });
+    await new Promise((res) => { const req = db.transaction('grooves').objectStore('grooves').openCursor(); req.onsuccess = () => { const c = req.result; if (!c) { res(); return; } try { if (c.value.kind === 'boba') addBacking(c.key, c.value); else addGroove(c.key, c.value); } catch (e) { /* a broken one is skipped */ } c.continue(); }; req.onerror = () => res(); });
   } catch (e) { /* no storage: no grooves */ }
 }
 // a groove handed over by Pop Pads (it opened this page with ?from=pop)
@@ -439,7 +443,7 @@ $('reclen').onclick = () => openSheet(`<h3>Take length</h3>
   save(); drawRecChip(); showHint();
 });
 let taps = [];
-$('bpm').onclick = () => openSheet(`<h3>Tempo</h3>
+$('bpm').onclick = () => beatOf(S.beat).backing ? toast(`the Boba loop keeps its own tempo: ${S.bpm} bpm`) : openSheet(`<h3>Tempo</h3>
   <div class="tempo"><button data-d="-1">−</button><span id="t-val">${S.bpm}</span><button data-d="1">+</button></div>
   <input type="range" id="t-slide" min="50" max="160" value="${S.bpm}">
   <div class="row" style="justify-content:center;margin-top:10px"><button class="chip" id="t-tap">tap the beat</button></div>`, (r) => {
@@ -503,6 +507,58 @@ $('menu').onclick = () => {
     finally { sheetBusy = false; }
   });
 };
+
+// ---------- a loop from Boba Beats, and back ----------
+// Boba (a chords or melody track's menu → Add chords in Cozy) sends its
+// section as audio, with its key, scale and tempo, and opens this page with
+// ?from=boba. The loop becomes the beat; "↩ Boba" sends the take back into
+// that song and section as tracks of notes on Boba's own grid.
+const boba = () => load('cozy.boba', null);
+function drawBoba() {
+  let b = $('toboba');
+  const on = !!boba();
+  if (!on) { if (b) b.remove(); return; }
+  if (!b) {
+    b = document.createElement('button'); b.id = 'toboba'; b.className = 'chip on'; b.textContent = '↩ Boba';
+    b.setAttribute('aria-label', 'Back to Boba Beats with this take');
+    $('rec').before(b);
+    b.onclick = backToBoba;
+  }
+}
+async function loopFromBoba() {
+  if (new URLSearchParams(location.search).get('from') !== 'boba') return null;
+  try { history.replaceState(null, '', location.pathname); } catch (e) { /* fine */ }
+  const f = await new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('bubble-handoff', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('songs');
+      req.onerror = () => resolve(null);
+      req.onsuccess = () => { const st = req.result.transaction('songs', 'readwrite').objectStore('songs'), get = st.get('boba-loop'); get.onsuccess = () => { st.delete('boba-loop'); resolve(get.result && get.result.file); }; get.onerror = () => resolve(null); };
+    } catch (e) { resolve(null); }
+  });
+  if (!f) return null;
+  // one loop kept per Boba section: sending it again replaces it
+  const id = `boba:${f.song}:${f.sec}`, g = { kind: 'boba', name: `${f.songName} · ${f.label}`, bars: f.bars, bpm: f.bpm, sr: f.sr, L: f.L, R: f.R };
+  addBacking(id, g); await keepGroove(id, g).catch(() => {});
+  S.key = f.key; S.mode = f.minor ? 'minor' : 'major'; S.beat = id; S.bpm = f.bpm;
+  S.bars = [4, 8, 16].find((n) => n >= f.bars);
+  save();
+  keep('cozy.boba', { song: f.song, sec: f.sec, track: f.track, key: f.key, steps: f.steps, beat: id, name: f.songName, label: f.label });
+  return f;
+}
+async function backToBoba() {
+  const b = boba(); if (!b) return;
+  if (!take || take.beat !== b.beat) { toast('record a take over the Boba loop first: ● then play'); return; }
+  const btn = $('toboba'); btn.disabled = true; btn.textContent = 'Packing…';
+  try {
+    const X = await import('./export.js');
+    const file = await X.bobaTake(take, b);
+    await X.handOff(file, 'chords-back');
+    keep('cozy.boba', null);
+    if (eng) { eng.stop(); eng.stopTake(); setPlaying(false); }
+    location.href = new URL('../boba/?from=chords-back', location.href).href;
+  } catch (err) { toast(`could not send it: ${err.message}`); btn.disabled = false; btn.textContent = '↩ Boba'; }
+}
 
 // ---------- the background: snow falling softly outside, and a warm glow from the fire ----------
 {
@@ -570,9 +626,12 @@ unlockAudio(() => eng && eng.ctx);
 drawChords(); showHint();
 tip.glow('.chord[data-i="0"] .cup', '.chord');   // the first mug, until someone taps it
 // grooves first (a take or the settings may use one), then any just sent from Pop Pads
-loadGrooves().then(grooveFromPop).then((g) => {
-  if (!GROOVES.has(S.beat) && S.beat.startsWith('pop:')) { S.beat = 'none'; save(); }
-  drawChords();
-  if (g) toast(`${g.name} is your beat now: pick it in Beat to start it`);
+loadGrooves().then(grooveFromPop).then(async (g) => {
+  const f = await loopFromBoba().catch(() => null);
+  if (!GROOVES.has(S.beat) && /^(pop|boba):/.test(S.beat)) { S.beat = 'none'; save(); }
+  if (eng) { eng.beat = S.beat; eng.bpm = S.bpm; }
+  drawChords(); drawRecChip(); drawBoba();
+  if (f) toast(`Boba's loop is your beat, in ${KEY_NAMES[S.key]} ${S.mode}: ● to record, then ↩ Boba`);
+  else if (g) toast(`${g.name} is your beat now: pick it in Beat to start it`);
 });
 window.cozy = { get eng() { return eng; }, S, get take() { return take; }, set take(t) { take = t; keep('cozy.take', t); }, select, start, get cur() { return cur; } };
