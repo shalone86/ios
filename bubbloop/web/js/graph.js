@@ -584,6 +584,8 @@ export function buildGraph(ctx, project, kit, opts = {}) {
     const smp = track.smp || {};
     const kit = smp.mode === 'kit';
     const sample = getSample(kit ? (smp.kit || {})[row * 5 + col] : smp.key);
+    // a drum track's empty bubble plays Boba's own drum there (its kit fills the gaps)
+    if (!sample && kit && track.role === 'drums') { const p = padFor(track, row, col); return [g.playDrum(track, p.idx, vel, t0, p.rate)]; }
     if (!sample) return [];
     const notes = kit ? [null] : cellNotes(g.project, track, row, col, chord, acc);
     ch.voices = ch.voices.filter((v) => v.until > t0);

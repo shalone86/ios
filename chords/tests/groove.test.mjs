@@ -91,6 +91,26 @@ check(looping && /max_volume: -[0-9.]+ dB/.test(vol) && drumNotes.has(36) && dru
 await Promise.all([page.waitForURL(/\/boba\//, { timeout: 60000 }), page.click('[data-boba]')]);
 await page.waitForFunction(() => window.bubbloop && window.bubbloop.project, null, { timeout: 30000 });
 const boba = await page.evaluate(() => window.bubbloop.project.tracks.filter((t) => t.smp).map((t) => `${t.name}:${t.smp.mode === "keys" ? "keys" : Object.keys(t.smp.kit).length}`).join(' '));
+// the beat arrives as a real Boba drum track: each sound on its Boba drum's bubble, at full level,
+// and one tap swaps to Boba's own kit playing the same pattern
+const drums = await page.evaluate(async () => {
+  const b = window.bubbloop, t = b.project.tracks.find((x) => x.role === 'drums'), X = await import('/boba/js/samples.js');
+  const { DRUM_PADS } = await import('/boba/js/drums.js');
+  const kit = Object.fromEntries(Object.entries(t.smp.kit).map(([slot, id]) => [DRUM_PADS[slot].name, X.getSample(id).name]));
+  let peak = 0; for (const id of Object.values(t.smp.kit)) { const d = X.getSample(id).buffer.getChannelData(0); for (const v of d) peak = Math.max(peak, Math.abs(v)); }
+  const before = JSON.stringify(b.project.sections.map((s) => s.ev[t.id]));
+  document.querySelector(`.pod[data-track="${t.id}"]`).click();
+  await new Promise((ok) => setTimeout(ok, 200));
+  const chip = () => document.querySelector('[data-tool="drumsound"]');
+  const label1 = chip().textContent; chip().click(); await new Promise((ok) => setTimeout(ok, 100));
+  const swapped = t.inst, label2 = chip().textContent, same = before === JSON.stringify(b.project.sections.map((s) => s.ev[t.id]));
+  chip().click();
+  return { role: t.role, kit, peak, label1, label2, swapped, back: t.inst, same };
+});
+check(drums.role === 'drums' && drums.kit.Boom && drums.kit.Crack && drums.kit.Tick && drums.peak > 0.85,
+  `the groove is a Boba drum track, each sound on its Boba drum (${Object.entries(drums.kit).map(([k, v]) => `${k}=${v}`).join(', ')}), at full level (peak ${drums.peak.toFixed(2)})`);
+check(drums.label1 === 'Sounds: brought in' && drums.swapped === 'drums' && drums.label2 === 'Sounds: Boba kit' && drums.same && drums.back === 'sampler',
+  'one tap swaps it to Boba\'s own kit, same pattern, and back');
 check(/Cozy Chords:keys/.test(boba) && /Cozy Bass \(Lime groove\):keys/.test(boba) && /Lime groove:3/.test(boba), `and on to Boba: ${boba}`);
 
 // removing it from the Beat menu

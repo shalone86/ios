@@ -337,6 +337,25 @@ check(!(await page.locator('#tour').isVisible()), 'and closes');
 if (await page.locator('#sheet').isVisible()) await page.evaluate(() => document.getElementById('scrim').click());
 check(fs.existsSync(new URL('../web/media/tutorial.mp4', import.meta.url)), 'the tutorial video is in the app');
 
+console.log('Metronome');
+await page.evaluate(() => document.getElementById('scrim') && !document.getElementById('scrim').hidden && document.getElementById('scrim').click());
+const metro = await page.evaluate(async () => {
+  const b = window.bubbloop, e = b.engine, g = e.g, real = g.click.bind(g), btn = document.getElementById('btn-metro');
+  let clicks = 0; g.click = (t, a) => { clicks++; return real(t, a); };
+  const listen = async () => { clicks = 0; e.play(); await new Promise((ok) => setTimeout(ok, 1300)); e.stop(); return clicks; };
+  if (b.project.metro) btn.click();
+  const off = await listen(), wasOff = !btn.classList.contains('on');
+  btn.click();
+  const on = await listen(), isOn = btn.classList.contains('on') && b.project.metro;
+  btn.click();
+  g.click = real;
+  const S = await import('/js/state.js');
+  const old = S.repair({ ...JSON.parse(JSON.stringify(b.project)), metro: true, mv: undefined });
+  return { off, on, wasOff, isOn, oldSong: old.metro, newSong: S.newProject().metro };
+});
+check(metro.wasOff && metro.off === 0 && metro.isOn && metro.on >= 2, `the metronome button: off, no clicks; one tap, it clicks while the beat plays (${metro.on} in 1.3 s)`);
+check(metro.oldSong === false && metro.newSong === false, 'older songs keep sounding as they did (no click while playing), new ones start with it off');
+
 console.log('Persistence');
 await state(() => window.bubbloopPause());       // leaving the app saves at once
 await wait(300);

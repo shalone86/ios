@@ -19,7 +19,7 @@ const tip = tips('boba');
 const $ = (id) => document.getElementById(id);
 const el = {
   app: $('app'), splash: $('splash'), projectName: $('project-name'), tempo: $('tempo-label'), key: $('key-label'),
-  sections: $('sections'), bars: $('btn-bars'), undo: $('btn-undo'), play: $('btn-play'), rec: $('btn-rec'),
+  sections: $('sections'), bars: $('btn-bars'), undo: $('btn-undo'), metro: $('btn-metro'), play: $('btn-play'), rec: $('btn-rec'),
   map: $('loopmap'), count: $('count'), hint: $('hint'), tracks: $('tracks'), tools: $('tools'), steps: $('steps'),
   stage: $('stage'), grid: $('grid'), fx: $('fxview'), mix: $('mixview'), song: $('songview'), tabs: $('tabs'), toast: $('toast'),
 };
@@ -174,12 +174,13 @@ function drawSections() {
   el.bars.hidden = engine.mode === 'song';
 }
 
-function renderTransport() {
+export function renderTransport() {
   el.play.classList.toggle('on', engine.playing);
   el.play.querySelector('.ico').dataset.ico = engine.playing ? 'stop' : 'play';
   mountIcons(el.play);
   el.rec.classList.toggle('on', engine.recording);
   el.undo.toggleAttribute('disabled', !S.canUndo());
+  el.metro.classList.toggle('on', !!app.project.metro); el.metro.setAttribute('aria-pressed', String(!!app.project.metro));
   keepAwake(engine.playing);
   if (!engine.playing) { el.count.innerHTML = ''; app.nowBlock = -1; }
   updateHint();
@@ -219,7 +220,11 @@ function drawTools() {
   const chip = (id, label, on = false, extra = '') => `<button class="pill small ${on ? 'on' : ''} ${extra}" data-tool="${id}">${label}</button>`;
   let html = '';
   if (app.view === 'play') {
-    if (t.role === 'drums') html += chip('grooves', 'Grooves ▾');
+    if (t.role === 'drums') {
+      html += chip('grooves', 'Grooves ▾');
+      // drums brought from Cozy Chords or Pop Pads: their own sounds, or Boba's kit, one tap apart
+      if (t.smp && t.smp.mode === 'kit' && Object.keys(t.smp.kit || {}).length) html += chip('drumsound', t.inst === 'sampler' ? 'Sounds: brought in' : 'Sounds: Boba kit', t.inst === 'sampler');
+    }
     else {
       html += chip('inst', esc(instrumentById(t.inst).name) + ' ▾');
       if (t.inst === 'sampler') html += chip('sampler', 'Sample ▾', true);
@@ -271,9 +276,9 @@ function renderGrid() {
       const idx = r * COLS + c;
       let cls, label = '';
       if (drums) {
-        const pad = padFor(t, r, c).pad;
+        const pad = padFor(t, r, c).pad, own = t.inst === 'sampler' && t.smp && t.smp.mode === 'kit' && getSample((t.smp.kit || {})[idx]);
         cls = 'kind-' + pad.kind;
-        label = pad.name;
+        label = own ? own.name.slice(0, 7) : pad.name;
       } else {
         cls = 'hue-' + c + (c === 0 ? ' root' : '');
         const kitSmp = t.inst === 'sampler' && t.smp && t.smp.mode === 'kit';
@@ -384,7 +389,7 @@ function wakeNow() {
 
 // ---------- kit mode: hold a bubble to record into it ----------
 
-const kitTrack = () => { const t = curTrack(); return t.inst === 'sampler' && t.smp && t.smp.mode === 'kit' ? t : null; };
+const kitTrack = () => { const t = curTrack(); return t.role !== 'drums' && t.inst === 'sampler' && t.smp && t.smp.mode === 'kit' ? t : null; };
 let bubbleRec = null;      // { pid, cell, slot, rec: Promise, stop: bool }
 
 function startBubbleRecording(cell, pid) {
@@ -1009,6 +1014,12 @@ function bind() {
     if (!engine.playing) engine.play({ record: true, countIn: true });
     else engine.setRecording(!engine.recording);
   };
+  // the metronome: one tap, it clicks whenever the beat plays or records
+  el.metro.onclick = () => {
+    const p = app.project; p.metro = !p.metro; touch(); renderTransport();
+    if (p.metro && engine.ready && !engine.playing) engine.g.click(engine.now + 0.02, true);
+    toast(p.metro ? 'Metronome on' : 'Metronome off', 900);
+  };
   el.undo.onclick = () => {
     if (S.undo(app.project)) { afterStructureChange(); toast('Undone'); }
   };
@@ -1056,6 +1067,12 @@ function bind() {
     else if (tool === 'inst') openSheets.instrument(t);
     else if (tool === 'sampler') openSheets.sampler(t);
     else if (tool === 'grooves') openSheets.grooves();
+    else if (tool === 'drumsound') {
+      t.inst = t.inst === 'sampler' ? 'drums' : 'sampler';
+      engine.syncTrack(t); touch(); renderTools(); renderGrid();
+      toast(t.inst === 'sampler' ? 'The sounds it came with (empty bubbles: Boba drums)' : "Boba's drum kit, same pattern");
+      if (engine.ready && !engine.playing) [0, 5, 2, 5].forEach((pad, i) => engine.g.playCell(t, Math.floor(pad / 5), pad % 5, undefined, 0.9, engine.now + 0.03 + i * 0.14, 0.1));
+    }
     else if (tool === 'chord') openSheets.chord();
     else if (tool === 'oct-' || tool === 'oct+') {
       t.oct = Math.max(-2, Math.min(2, t.oct + (tool === 'oct+' ? 1 : -1)));
@@ -1223,7 +1240,6 @@ async function boot() {
   app.project = popped || S.loadLast() || S.newProject();
   app.trackId = popped ? popped.tracks[0].id : (app.project.tracks.find((t) => t.role === 'melody') || app.project.tracks[0]).id;
   engine.tapOffset = (app.settings.tapOffset || 0) / 1000;
-  engine.metroPlay = !!app.settings.metroPlay;
   engine.smooth = app.settings.smooth || 'auto';
   engine.small = smallSpeakers(app.settings);
   engine.localSound = !app.settings.midi || app.settings.midi.localSound !== false;

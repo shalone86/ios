@@ -14,7 +14,7 @@ import { canShare, shareFile, saveFile, isNative } from '../platform.js';
 import { offer, install } from '../install.js';
 import { tapAlong } from '../tapalong.js';
 import { mountIcons, icon, mascot, GLYPHS, DONE_ART } from './art.js';
-import { showTour, app, curTrack, renderAll, afterEdit, afterStructureChange, selectTrack, toast, touch, trackMascot, openProject } from './app.js';
+import { showTour, app, curTrack, renderAll, renderTransport, afterEdit, afterStructureChange, selectTrack, toast, touch, trackMascot, openProject } from './app.js';
 
 const sheet = document.getElementById('sheet');
 const body = document.getElementById('sheet-body');
@@ -160,7 +160,6 @@ function project() {
       <p class="sub">Steadier sound, but taps respond a little slower.</p>
       <div class="field"><span>More chord types</span><span style="flex:1"></span><button class="toggle ${st.advanced ? 'on' : ''}" data-set="advanced" aria-label="More chord types"></button></div>
       <p class="sub">A chord type for each bubble, in the Chords menu.</p>
-      <div class="field"><span>Click while playing</span><span style="flex:1"></span><button class="toggle ${st.metroPlay ? 'on' : ''}" data-set="metroPlay" aria-label="Metronome during playback"></button></div>
       <div class="field"><span>Keep old versions</span><span style="flex:1"></span><button class="toggle ${st.versions ? 'on' : ''}" data-set="versions" aria-label="Keep old versions"></button></div>
       <p class="sub">Each save gets a new number instead of replacing the file.</p>
     </details>
@@ -193,7 +192,6 @@ function project() {
       st[k] = !st[k];
       b.classList.toggle('on', st[k]);
       S.saveSettings(st);
-      app.engine.metroPlay = !!st.metroPlay;
       if (k === 'names') renderAll();
     });
     on(root, '[data-small]', (b) => {
@@ -305,7 +303,7 @@ function tempo() {
       root.querySelectorAll('[data-q]').forEach((n) => n.classList.toggle('on', n === b));
       touch();
     });
-    root.querySelector('#t-metro').addEventListener('click', (e) => { p.metro = !p.metro; e.currentTarget.classList.toggle('on', p.metro); touch(); });
+    root.querySelector('#t-metro').addEventListener('click', (e) => { p.metro = !p.metro; e.currentTarget.classList.toggle('on', p.metro); touch(); renderTransport(); });
   });
 }
 

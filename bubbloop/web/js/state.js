@@ -40,7 +40,7 @@ export function newProject(name) {
   const tracks = ['drums', 'bass', 'pads', 'melody'].map((r) => makeTrack(r));
   return {
     v: 1, id: uid(), name: name || `${pick(ADJ)} ${pick(NOUN)}`, created: Date.now(), modified: Date.now(),
-    bpm: 92, swing: 0, key: 0, scale: 'major', quant: STEP, metro: true, master: 'sweet',
+    bpm: 92, swing: 0, key: 0, scale: 'major', quant: STEP, metro: false, mv: 2, master: 'sweet',
     tracks, sections: [makeSection(tracks)], cur: 0, song: [], latch: {}, space: { rev: 'hall', dly: 'ping' },
   };
 }
@@ -158,6 +158,9 @@ export function repair(p) {
   for (const k of ['bpm', 'swing', 'key', 'scale', 'quant', 'metro', 'master', 'latch', 'cur', 'song']) {
     if (p[k] === undefined) p[k] = base[k];
   }
+  // the metronome used to click only while recording, unless "Click while playing" was on;
+  // now one button: on, it clicks whenever the beat runs. Old songs keep what they sounded like when played.
+  if (p.mv !== 2) { const st = readJSON(SETTINGS_KEY, {}); p.metro = !!(p.metro && st.metroPlay); p.mv = 2; }
   p.id = p.id || uid();
   p.bpm = Math.min(200, Math.max(50, +p.bpm || 92));
   p.tracks = p.tracks.slice(0, MAX_TRACKS);

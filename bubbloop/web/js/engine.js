@@ -26,7 +26,6 @@ export class Engine {
     this.acc = 0;              // accidental applied to hand-played notes: -1, 0, +1
     this.small = false;        // small speakers (a phone): trim the bass it cannot play
     this.smooth = 'off';       // 'on': bigger audio buffer, for Bluetooth crackle        // user latency trim, seconds
-    this.metroPlay = false;
     this.localSound = true;
     this.midiOut = null;
     this.viz = [];             // things the UI should animate, in time order
@@ -261,7 +260,7 @@ export class Engine {
     const click = (step, time) => {
       if (step % 4) return;
       const beat = step / 4;
-      if (p.metro && (this.recording || this.metroPlay)) g.click(time, beat % 4 === 0);
+      if (p.metro) g.click(time, beat % 4 === 0);   // the metronome button
     };
 
     while (this.sched < horizon) {

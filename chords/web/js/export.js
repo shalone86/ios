@@ -106,6 +106,9 @@ const B_PPQ = 96, B_BAR = 384, B_COLS = 5, B_ROWS = 5;
 const B_STEPS = { major: [0, 2, 4, 7, 9], minor: [0, 3, 5, 7, 10] };
 const B_FLOOR = { bass: 28, pads: 41, melody: 45 };
 const bid = () => Math.random().toString(36).slice(2, 10);
+// the GM note of each of Boba's 25 drum bubbles, in order (its drums.js), and their families
+const B_GM = [36, 35, 38, 40, 38, 42, 42, 44, 46, 39, 41, 45, 47, 48, 50, 51, 49, 70, 82, 54, 67, 37, 56, 76, 81];
+const B_KIND = { 35: 'kick', 36: 'kick', 38: 'snare', 39: 'snare', 40: 'snare', 37: 'snare', 42: 'hat', 44: 'hat', 46: 'hat', 41: 'tom', 43: 'tom', 45: 'tom', 47: 'tom', 48: 'tom', 50: 'tom', 49: 'cym', 51: 'cym', 57: 'cym', 70: 'perc', 82: 'perc', 54: 'perc', 69: 'perc' };
 
 // the octave shift that puts these notes inside the track's five rows
 function octFor(ms, role, key) {
@@ -181,15 +184,28 @@ export async function bobaSong(take) {
   await keys('bass', beat.groove ? `Cozy Bass (${beat.name})` : 'Cozy Bass', P.bass.map((x) => ({ t: x.t, d: x.len || 0.5, m: x.m, v: x.vel ?? 1 })),
     (ctx, mix, m) => playBassNote(ctx, mix.bass, { m, len: 0.5, vel: 1, g: !!beat.groove }, 0, beat));
   if (P.drums.length) {
-    // each drum sound once (a groove's drums by their own names), as Boba's bubbles
+    // each drum sound once (a groove's drums by their own names), on the bubble
+    // of the Boba drum it is (kick on Boom, snare on Crack, hat on Tick...), so
+    // the track can switch between these sounds and Boba's own kit
     const keyOf = (d) => (d.kind === 'g' ? `g${d.d}` : d.kind), seen = new Map();
     for (const d of P.drums) if (!seen.has(keyOf(d))) seen.set(keyOf(d), d);
-    const sounds = [];
-    for (const [k, d] of [...seen].slice(0, 25)) sounds.push({ key: k, name: d.kind === 'g' ? beat.groove.names[d.d] : k, data: await oneShot((ctx, mix) => playDrum(ctx, mix.drums, { ...d, vel: 1 }, 0, beat), 2) });
+    const sounds = [], taken = new Set();
+    for (const [k, d] of [...seen].slice(0, 25)) {
+      const gm = d.kind === 'g' ? beat.groove.gm[d.d] : GM[d.kind];
+      let slot = B_GM.findIndex((g, i) => g === gm && !taken.has(i));
+      if (slot < 0) slot = B_GM.findIndex((g, i) => B_KIND[g] && B_KIND[g] === B_KIND[gm] && !taken.has(i));
+      if (slot < 0) slot = [...B_GM.keys()].reverse().find((i) => !taken.has(i));
+      taken.add(slot);
+      sounds.push({ key: k, slot, name: d.kind === 'g' ? beat.groove.names[d.d] : k, data: await oneShot((ctx, mix) => playDrum(ctx, mix.drums, { ...d, vel: 1 }, 0, beat), 2) });
+    }
     lanes.push({ role: 'drums', name: beat.groove ? beat.name : 'Cozy Beat', sounds, hits: P.drums.filter((d) => sounds.some((x) => x.key === keyOf(d))).map((d) => ({ t: d.t, d: 0.1, key: keyOf(d), v: Math.min(1, d.vel) })) });
   }
-  // every sound, levelled together
-  const all = lanes.flatMap((l) => l.sound ? [l.sound] : l.sounds), packed = pack(all), samples = {};
+  // the tuned sounds levelled together, so their balance holds; the drums on
+  // their own, up to the level of Boba's own kit
+  const tuned = lanes.filter((l) => l.sound).map((l) => l.sound), hits = lanes.filter((l) => !l.sound).flatMap((l) => l.sounds);
+  const packedTuned = pack(tuned), packedHits = pack(hits);
+  const packed = lanes.flatMap((l) => (l.sound ? [packedTuned.shift()] : l.sounds.map(() => packedHits.shift())));
+  const samples = {};
   let k = 0;
   const tracks = lanes.map((l) => {
     const t = { id: bid(), role: l.role, name: l.name, inst: 'sampler', vol: 0.9, pan: 0, oct: l.oct || 0, rev: 0, dly: 0, chord: 'off' };
@@ -198,8 +214,9 @@ export async function bobaSong(take) {
       t.smp = { mode: 'keys', key: id, kit: {}, shift: 'classic' };    // bent like a keyboard sampler, as Cozy's own strings are
     } else {
       const kit = {};
-      l.sounds.forEach((s, slot) => { const id = 's' + bid(); samples[id] = packed[k++]; kit[slot] = id; s.slot = slot; });
+      l.sounds.forEach((s) => { const id = 's' + bid(); samples[id] = packed[k++]; kit[s.slot] = id; });
       t.smp = { mode: 'kit', key: null, kit };
+      t.vol = 0.85;
     }
     return t;
   });
