@@ -10,13 +10,26 @@ import { getSample, naturalBuffer } from './samples.js';
 export const FX = [
   { id: 'reverb',  name: 'Cloud',   sub: 'reverb', zones: ['mist', 'deep'] },
   { id: 'delay',   name: 'Echo',    sub: 'delay', zones: ['1/8', '3/16', '1/4'] },
-  { id: 'squish',  name: 'Squish',  sub: 'compressor' },
-  { id: 'crunch',  name: 'Crunch',  sub: 'distortion' },
+  { id: 'squish',  name: 'Squish',  sub: 'compressor', zones: ['pillow', 'squeeze', 'smoosh'] },
+  { id: 'crunch',  name: 'Crunch',  sub: 'distortion', zones: ['toasty', 'crispy', 'burnt'] },
   { id: 'stutter', name: 'Stutter', sub: 'beat repeat', zones: ['1/8', '1/16', '1/32'] },
   { id: 'glitch',  name: 'Glitch',  sub: 'chaos' },
   { id: 'filter',  name: 'Dive',    sub: 'filter', zones: ['deep', '', '', '', '', 'air'] },
-  { id: 'tape',    name: 'Sleepy',  sub: 'tape stop' },
+  { id: 'tape',    name: 'Sleepy',  sub: 'tape', zones: ['yawn', 'nap', 'zoomies'] },
 ];
+// Squish and Crunch, gentle to strong. A hit saved before they had levels (no
+// zone) plays the strongest, which is how they always sounded.
+const SQUISH = [
+  { thr: -18, ratio: 3, makeup: 1.25, pump: 0.8 },     // pillow: holds things together
+  { thr: -26, ratio: 6, makeup: 1.5, pump: 0.55 },     // squeeze
+  { thr: -34, ratio: 14, makeup: 1.8, pump: 0.28 },    // smoosh: the full slap
+];
+const CRUNCH = [
+  { soft: 4, post: 0.45, tone: 7200 },                // toasty: warm, a little fuzzy
+  { hard: 1.6, post: 0.3, tone: 6200 },                // crispy
+  { hard: 7, post: 0.25, tone: 5200 },                 // burnt: the full crunch, as it always was
+];
+const TAPE_SLOW = 0.75, TAPE_FAST = 1.25;
 const STUTTER_STEPS = [2, 1, 0.5];
 const FILTER_HZ = [180, 320, 560, 1000, 1800, 3200];
 
@@ -133,15 +146,25 @@ function buildRack(ctx, sh, project, lite = null) {
   const hitDly = G(0);
   pre.connect(hitDly).connect(dlyIn);
 
-  // Crunch: distortion
-  const cPre = G(7);
+  // Crunch: distortion. Toasty goes through a gentle curve (warm saturation),
+  // crispy and burnt through the hard one, pushed harder
+  const cPre = G(1), cSoftIn = G(0), cHardIn = G(7);
   const cShape = ctx.createWaveShaper();
   cShape.curve = sh.curves.hard; cShape.oversample = '2x';
+  const cSoft = ctx.createWaveShaper();
+  cSoft.curve = sh.curves.soft; cSoft.oversample = '2x';
   const cTone = ctx.createBiquadFilter();
   cTone.type = 'lowpass'; cTone.frequency.value = 5200;
   const cPost = G(0.25);
-  cPre.connect(cShape).connect(cTone).connect(cPost);
+  cPre.connect(cHardIn).connect(cShape).connect(cTone);
+  cPre.connect(cSoftIn).connect(cSoft).connect(cTone);
+  cTone.connect(cPost);
   const crunch = xfade(ctx, mix, cPre, cPost);
+  const crunchLevel = (p, t) => {
+    const c = CRUNCH[p ?? 2] || CRUNCH[2];
+    cSoftIn.gain.setValueAtTime(c.soft || 0, t); cHardIn.gain.setValueAtTime(c.hard || 0, t);
+    cPost.gain.setValueAtTime(c.post, t); cTone.frequency.setValueAtTime(c.tone, t);
+  };
 
   // bit-crush, used by Glitch
   const kShape = ctx.createWaveShaper();
@@ -162,9 +185,30 @@ function buildRack(ctx, sh, project, lite = null) {
   loopIn.connect(loop).connect(fbGate).connect(loopIn);
   const stutParams = [hGate.gain, fbGate.gain, sDry.gain, sWet.gain];
 
-  // Sleepy: tape stop, made by bending a delay line until time stands still
-  const tapeD = ctx.createDelay(1.5), tapeG = G(1);
-  sOut.connect(tapeD).connect(tapeG);
+  // Sleepy: tape stop, made by bending a delay line until time stands still;
+  // yawn lets the delay grow, so the sound really plays 25% slower (and lower);
+  // zoomies can't play the future early, so it bends the pitch up like sped-up tape
+  const tapeD = ctx.createDelay(20), tapeG = G(1), tapeDry = G(1), fastG = G(0);
+  sOut.connect(tapeD).connect(tapeDry).connect(tapeG);
+  fastG.connect(tapeG);
+  let shifter = null;
+  // two delay taps sweeping down in turn, each faded in and out, so the pitch goes up with no seam.
+  // A sawtooth jumps back halfway through its cycle; each tap's fade (½ + ½·cos) is silent just then,
+  // and the two fades, half a cycle apart, always add up to 1.
+  function makeShifter() {
+    const W = 0.07, f = (TAPE_FAST - 1) / W, t0 = ctx.currentTime + 0.01;
+    const cos = ctx.createPeriodicWave(new Float32Array([0, 1]), new Float32Array([0, 0]), { disableNormalization: true });
+    for (const at of [t0, t0 + 1 / (2 * f)]) {
+      const d = ctx.createDelay(1); d.delayTime.value = W / 2;
+      const saw = ctx.createOscillator(); saw.type = 'sawtooth'; saw.frequency.value = f;
+      saw.connect(G(-W / 2)).connect(d.delayTime);        // falling: the delay shrinks, so the pitch rises
+      const win = ctx.createOscillator(); win.setPeriodicWave(cos); win.frequency.value = f;
+      const wg = G(0.5); win.connect(G(0.5)).connect(wg.gain);
+      sOut.connect(d).connect(wg).connect(fastG);
+      saw.start(at); win.start(at);
+    }
+    shifter = true;
+  }
 
   // Squish: heavy compression + a pump on every beat
   const comp = ctx.createDynamicsCompressor();
@@ -173,6 +217,12 @@ function buildRack(ctx, sh, project, lite = null) {
   const makeup = G(1.8);
   comp.connect(makeup);
   const squish = xfade(ctx, tapeG, comp, makeup);
+  let pumpTo = SQUISH[2].pump;
+  const squishLevel = (p, t) => {
+    const q = SQUISH[p ?? 2] || SQUISH[2];
+    comp.threshold.setValueAtTime(q.thr, t); comp.ratio.setValueAtTime(q.ratio, t); makeup.gain.setValueAtTime(q.makeup, t);
+    pumpTo = q.pump;
+  };
   const pump = G(1), gate = G(1), output = G(1);
   squish.out.connect(pump).connect(gate).connect(output);
 
@@ -320,7 +370,7 @@ function buildRack(ctx, sh, project, lite = null) {
           hitDly.gain.setTargetAtTime(1, t, 0.008);
           fb.gain.setTargetAtTime(Math.min(0.85, echo.fb + 0.2), t, 0.02);
           break;
-        case 'crunch': crunch.set(true, t); break;
+        case 'crunch': crunchLevel(p, t); crunch.set(true, t); break;
         case 'filter':
           filt.frequency.setTargetAtTime(FILTER_HZ[p ?? 2] ?? 560, t, 0.03);
           filt.Q.setTargetAtTime(5, t, 0.03);
@@ -331,9 +381,21 @@ function buildRack(ctx, sh, project, lite = null) {
           break;
         case 'tape':
           if (!seq) { tapeD.delayTime.cancelScheduledValues(t); tapeG.gain.cancelScheduledValues(t); }
-          tapeOn(t, dur, Math.min(1, Math.max(0.4, spb * 1.5)));
+          if (p === 0) {
+            // yawn: the delay grows by a quarter second every second, so everything runs at 75%
+            // (a hit from a recorded loop ramps only as long as it lasts, so its end can snap back)
+            const len = seq ? dur : 60;
+            tapeD.delayTime.setValueAtTime(0, t);
+            tapeD.delayTime.linearRampToValueAtTime((1 - TAPE_SLOW) * len, t + len);
+          } else if (p === 2) {
+            // the very first time, give the second tap a moment to start sweeping
+            const at = shifter ? t : Math.max(t, ctx.currentTime + 0.16);
+            if (!shifter) makeShifter();
+            tapeDry.gain.setTargetAtTime(0, at, 0.006); fastG.gain.setTargetAtTime(1, at, 0.006);
+          } else tapeOn(t, dur, Math.min(1, Math.max(0.4, spb * 1.5)));
           break;
         case 'squish':
+          squishLevel(p, t);
           squish.set(true, t);
           open('squish', t, seq ? t + dur : Infinity);
           break;
@@ -372,7 +434,11 @@ function buildRack(ctx, sh, project, lite = null) {
           if (!sequenced) for (const q of stutParams) q.cancelScheduledValues(t);
           stutOff(t);
           break;
-        case 'tape': tapeOff(t, sequenced); break;
+        case 'tape':
+          tapeDry.gain.cancelScheduledValues(t); fastG.gain.cancelScheduledValues(t);
+          tapeDry.gain.setTargetAtTime(1, t, 0.006); fastG.gain.setTargetAtTime(0, t, 0.006);
+          tapeOff(t, sequenced);
+          break;
         case 'squish':
           squish.set(false, t);
           if (!sequenced) close('squish', t);
@@ -389,7 +455,7 @@ function buildRack(ctx, sh, project, lite = null) {
       last = { idx, t, dur };
       if (live('glitch', t)) glitchStep(idx, t, dur);
       if (idx % 4 === 0 && live('squish', t)) {
-        pump.gain.setTargetAtTime(0.28, t, 0.002);
+        pump.gain.setTargetAtTime(pumpTo, t, 0.002);
         pump.gain.setTargetAtTime(1, t + 0.03, dur * 0.7);
       }
     },
