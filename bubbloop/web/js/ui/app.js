@@ -587,10 +587,11 @@ function drawMix() {
   const p = app.project, cur = curTrack();
   const slider = (id, key, val) => `<input type="range" min="0" max="100" value="${Math.round(val * 100)}" data-mix="${id}:${key}" style="--fill:${Math.round(val * 100)}%">`;
   el.mix.innerHTML = p.tracks.map((t) => `
-    <div class="strip ${t.id === cur.id ? 'cur' : ''} ${S.isMuted(p, t) ? 'muted' : ''}" data-strip="${t.id}">
+    <div class="strip ${t.id === cur.id ? 'cur' : ''} ${S.isMuted(p, t) ? 'muted' : ''} ${engine.solo.size && !engine.solo.has(t.id) ? 'hushed' : ''}" data-strip="${t.id}">
       <div class="row1">
         ${trackMascot(t)}
         <button class="who" data-mixinst="${t.id}"><b>${esc(t.name)}</b><small>${t.role === 'drums' ? 'Grooves' : esc(instrumentById(t.inst).name)} ▾</small></button>
+        <button class="pill small solo ${engine.solo.has(t.id) ? 'on' : ''}" data-mixsolo="${t.id}" aria-pressed="${engine.solo.has(t.id)}" aria-label="Solo ${esc(t.name)}">solo</button>
         <button class="pill small ${S.isMuted(p, t) ? '' : 'on'}" data-mixmute="${t.id}">${S.isMuted(p, t) ? 'zzz' : 'on'}</button>
         <button class="pill round small" data-mixmore="${t.id}" aria-label="More">⋯</button>
       </div>
@@ -622,6 +623,7 @@ function bindMix() {
     const d = e.target.closest('button')?.dataset || {};
     if (d.mixinst) { selectTrack(d.mixinst); openSheets.instrument(curTrack()); }
     else if (d.mixmute) toggleMute(d.mixmute);
+    else if (d.mixsolo) toggleSolo(d.mixsolo);
     else if (d.mixmore) openSheets.track(app.project.tracks.find((t) => t.id === d.mixmore));
     else if (d.mixadd) openSheets.addTrack();
     else if (d.mixmaster) openSheets.master();
@@ -944,6 +946,16 @@ export function toggleMute(id) {
   mapDirty = true;
   if (app.settings.haptics) haptic();
   touch();
+}
+
+// Solo: hear only the soloed tracks while mixing. It is for listening, so it
+// is not saved with the song (and an export still has every track).
+export function toggleSolo(id) {
+  if (engine.solo.has(id)) engine.solo.delete(id); else engine.solo.add(id);
+  engine.refreshMutes();
+  renderMix();
+  if (engine.solo.size === 1 && engine.solo.has(id)) tip.show('solo', 'only soloed tracks play. Tap solo again to hear them all', el.mix.querySelector(`[data-mixsolo="${id}"]`));
+  if (app.settings.haptics) haptic();
 }
 
 export function setView(view) {

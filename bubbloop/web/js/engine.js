@@ -19,6 +19,7 @@ export class Engine {
     this.playing = false;
     this.recording = false;
     this.mode = 'loop';        // 'loop' | 'song'
+    this.solo = new Set();     // tracks soloed in the mixer: only these are heard (not saved)
     this.queued = null;        // section waiting for the next loop boundary
     this.songFrom = 0;
     this.loopSong = false;
@@ -80,6 +81,7 @@ export class Engine {
   async load(project) {
     if (this.playing) this.stop();
     if (this.g) { try { this.g.master.output.disconnect(); } catch (e) { /* gone */ } }
+    if (!this.project || this.project.id !== project.id) this.solo.clear();
     this.project = project;
     if (!this.ctx) return;
     const kit = await getKit(this.ctx.sampleRate, project.key);
@@ -429,6 +431,9 @@ export class Engine {
     if (!this.g) return;
     const p = this.project, m = (this.mode === 'loop' && p.sections[p.cur].mute) || {};
     this.g.mutedIds = new Set(Object.keys(m).filter((k) => m[k]));
+    // a solo wins: everything else is quiet while any track is soloed
+    for (const id of [...this.solo]) if (!p.tracks.some((t) => t.id === id)) this.solo.delete(id);
+    if (this.solo.size) this.g.mutedIds = new Set(p.tracks.filter((t) => !this.solo.has(t.id)).map((t) => t.id));
     this.syncAll();
   }
 

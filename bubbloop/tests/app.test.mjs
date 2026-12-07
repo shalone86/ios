@@ -356,6 +356,23 @@ const metro = await page.evaluate(async () => {
 check(metro.wasOff && metro.off === 0 && metro.isOn && metro.on >= 2, `the metronome button: off, no clicks; one tap, it clicks while the beat plays (${metro.on} in 1.3 s)`);
 check(metro.oldSong === false && metro.newSong === false, 'older songs keep sounding as they did (no click while playing), new ones start with it off');
 
+console.log('Solo');
+await page.click('[data-view="mix"]');
+await page.waitForTimeout(300);
+const solo = await page.evaluate(async () => {
+  const b = window.bubbloop, e = b.engine, p = b.project, [a, z] = p.tracks;
+  const heard = () => p.tracks.filter((t) => !e.g.mutedIds.has(t.id)).map((t) => t.id);
+  const tap = (id) => document.querySelector(`[data-mixsolo="${id}"]`).click();
+  tap(a.id);
+  const one = heard(), lit = document.querySelector(`[data-mixsolo="${a.id}"]`).classList.contains('on'), dim = document.querySelector(`[data-strip="${z.id}"]`).classList.contains('hushed');
+  tap(z.id); const two = heard();
+  tap(a.id); tap(z.id); const all = heard();
+  return { one: one.join() === a.id && lit && dim, two: two.length === 2, all: all.length === p.tracks.filter((t) => !(p.sections[p.cur].mute || {})[t.id]).length, saved: 'solo' in p };
+});
+check(solo.one && solo.two && solo.all && !solo.saved, 'solo in the mixer: only the soloed tracks play, two can be soloed, tapping again brings everything back, and it is not saved with the song');
+await page.screenshot({ path: '/tmp/boba-solo.png' });
+await page.click('[data-view="play"]');
+
 console.log('Persistence');
 await state(() => window.bubbloopPause());       // leaving the app saves at once
 await wait(300);
