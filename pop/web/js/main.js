@@ -2,7 +2,7 @@
 // beats into one sound at a time (Steps); eight patterns to chain; a few
 // knobs; and saving the beat as WAV, MIDI or stems.
 
-import { INTERVALS, PopEngine, newSong, tweakOf, padAt as padSettings, mixAt, laneOf, motionOf, hasMotion, PATTERNS, LFO_RATES, LFO_TARGETS } from './engine.js';
+import { INTERVALS, PopEngine, newSong, warmTones, tweakOf, padAt as padSettings, mixAt, laneOf, motionOf, hasMotion, PATTERNS, LFO_RATES, LFO_TARGETS } from './engine.js';
 import { KITS, KIT_ORDER } from './kits.js';
 import { offer, install, goOffline } from './install.js';
 import { tapAlong } from './tapalong.js';
@@ -647,9 +647,12 @@ async function loopFromBoba() {
     localStorage.setItem('poppads.boba', JSON.stringify({ song: f.song, sec: f.sec, track: f.track, key: f.key, steps: f.steps, name: f.songName, label: f.label }));
     // a fresh start at Boba's tempo (one tap of ↶ brings the old beats back)
     const blank = newSong();
-    Object.assign(song, { patterns: blank.patterns, motion: blank.motion, chain: [0], cur: 0, tweaks: {}, fx: blank.fx, swing: 0, bpm: f.bpm });
+    // the bass, chord and lead pads move to the song's key: its minor key, or for
+    // a major song its relative minor (the same notes), the nearest way up or down
+    const k = f.minor ? f.key : (f.key + 9) % 12;
+    Object.assign(song, { patterns: blank.patterns, motion: blank.motion, chain: [0], cur: 0, tweaks: {}, fx: blank.fx, swing: 0, bpm: f.bpm, tune: ((k + 5) % 12) - 5 });
     lockStep = null; chainEdit = false;
-    if (eng) { eng.updateFx(); eng.bars.clear(); }
+    if (eng) { eng.updateFx(); eng.bars.clear(); warmTones(song, eng.ctx.sampleRate).catch(() => {}); }
     save();
   }
   return { f, fresh };
@@ -662,6 +665,7 @@ function drawTrip() {
 function endTrip() {
   localStorage.removeItem('poppads.boba');
   handoffStore((st, done) => { st.delete('boba-to-pop'); done(); });
+  song.tune = 0; save();
   backing = null; if (eng) { if (eng.playing) $('play').click(); eng.setBacking(null); }
   drawTrip();
 }
@@ -674,6 +678,7 @@ async function backToBoba() {
     if (eng && eng.playing) $('play').click();
     await handOff(await popBack(song, trip), 'pop-back');
     localStorage.removeItem('poppads.boba');
+    song.tune = 0; try { localStorage.setItem(SAVE, JSON.stringify(song)); } catch (e) { /* fine */ }
     await handoffStore((st, done) => { st.delete('boba-to-pop'); done(); });
     location.href = new URL('../boba/?from=pop-back', location.href).href;
   } catch (err) { toast(`could not send it: ${err.message}`); if (btn) { btn.disabled = false; btn.innerHTML = '↩ 🧋<span class="wide"> Boba</span>'; } }
@@ -690,7 +695,7 @@ function startFresh() {
     const b = e.target.closest('[data-f]'); if (!b) return;
     if (b.dataset.f === 'go') {
       const fresh = newSong();
-      Object.assign(song, { patterns: fresh.patterns, motion: fresh.motion, chain: [0], cur: 0, tweaks: {}, fx: fresh.fx, swing: 0 });
+      Object.assign(song, { patterns: fresh.patterns, motion: fresh.motion, chain: [0], cur: 0, tweaks: {}, fx: fresh.fx, swing: 0, tune: bobaTrip() ? song.tune || 0 : 0 });
       lockStep = null; chainEdit = false;
       if (eng) { eng.updateFx(); eng.bars.clear(); }
       save(); drawAll(); toast('a fresh start ✨ (↶ to undo)');
@@ -722,5 +727,5 @@ window.popPadsPause = () => { if (eng && eng.playing) $('play').click(); };
 window.popPadsBack = () => { if (!$('tour').hidden) { closeTour(); return true; } if (!$('sheet').hidden) { closeSheet(); return true; } return false; };
 drawAll();
 tip.glow('.pad[data-pad="0"]', '.pad');   // the kick, until someone taps a pad
-loopFromBoba().then((r) => { drawTrip(); if (r) { drawAll(); if (r.fresh) toast(`Boba's loop plays under your beat (${song.bpm} bpm): ▶, make a beat, then ↩ Boba`, 4500); } }).catch(() => {});
+loopFromBoba().then((r) => { drawTrip(); if (r) { drawAll(); if (r.fresh) toast(`Boba's loop plays under your beat (${song.bpm} bpm${song.tune ? `, bass and chords in ${['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][(song.tune + 12) % 12]} minor` : ''}): ▶, make a beat, then ↩ Boba`, 5000); } }).catch(() => {});
 window.popPads = { get eng() { return eng; }, get song() { return song; }, start };

@@ -30,7 +30,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #bar { display: flex; align-items: center; gap: 8px; }
 #bar .grow { flex: 1; }
 #reclen.on { background: rgba(255,107,122,.28); border-color: #ff6b7a; }
-#bar .chip { flex: 0 1 auto; min-width: 0; padding: 0 11px; }
+#bar .chip { flex: 0 1 auto; min-width: 0; padding: 0 11px; overflow: hidden; text-overflow: ellipsis; }
+#bar #toboba, #bar #bpm, #bar #reclen { flex: none; }
+#bar #beat { min-width: 64px; }
+@media (max-width: 420px) { #toboba .wide { display: none; } }
 #beat.on { background: color-mix(in srgb, var(--c2) 40%, transparent); border-color: var(--c2); }
 .round { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; background: var(--glass); border: 1px solid var(--line); font-size: 18px; }
 #play.on { background: var(--ink); color: var(--c0); }
@@ -129,7 +132,7 @@ input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; backgroun
 input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--c2); }
 
 #toast { position: fixed; left: 50%; bottom: calc(var(--safe-b) + 26px); transform: translateX(-50%); z-index: 20; background: var(--ink); color: var(--c0);
-  padding: 9px 16px; border-radius: 20px; font-weight: 600; font-size: 14px; opacity: 0; transition: opacity .3s; pointer-events: none; white-space: nowrap; }
+  padding: 9px 16px; border-radius: 20px; font-weight: 600; font-size: 14px; opacity: 0; transition: opacity .3s; pointer-events: none; white-space: normal; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
 #toast.on { opacity: 1; }
 
 /* changing chords: the mugs wiggle gently, waiting to be picked */

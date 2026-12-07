@@ -223,8 +223,8 @@ function drawTools() {
   if (app.view === 'play') {
     if (t.role === 'drums') {
       html += chip('grooves', 'Grooves ▾');
-      // drums brought from Cozy Chords or Pop Pads: their own sounds, or Boba's kit, one tap apart
-      if (t.flavor || (t.smp && t.smp.mode === 'kit' && Object.keys(t.smp.kit || {}).length)) html += chip('drumsound', `Sounds: ${esc(soundsName(t))} ▾`, t.inst === 'sampler');
+      // which kit plays the pattern: Boba's, the sounds it was brought in with, or a Pop Pads flavor
+      html += chip('drumsound', `Sounds: ${esc(soundsName(t))} ▾`, t.inst === 'sampler');
     }
     else {
       html += chip('inst', esc(instrumentById(t.inst).name) + ' ▾');

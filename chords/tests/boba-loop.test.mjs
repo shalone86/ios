@@ -29,6 +29,9 @@ const page = await context.newPage();
 const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
 let failed = 0; const check = (ok, m) => { console.log((ok ? '  ok   ' : '  FAIL ') + m); if (!ok) failed++; };
 
+// Cozy has a take of its own already (another beat, another key)
+await page.goto(`${base}/chords/`);
+await page.evaluate(() => localStorage.setItem('cozy.take', JSON.stringify({ v: 1, bpm: 84, beat: 'cozy', dur: 11.43, bars: 4, ev: [{ t: 0, k: 'c', i: 0, ch: { root: 0, shape: 'maj', label: 'C' }, n: [60, 64, 67], v: 'omni' }] })));
 // a Boba song in D minor at 92 bpm, its first loop 2 bars long
 await page.goto(`${base}/boba/`);
 await page.waitForFunction(() => window.bubbloop && window.bubbloop.project);
@@ -42,21 +45,24 @@ const songId = await page.evaluate(async () => {
 const before = await page.evaluate(() => { const p = window.bubbloop.project; return { id: p.id, tracks: p.tracks.length, bars: p.sections[0].bars, ev: p.sections[0].ev[p.tracks[0].id].length }; });
 check(before.id === songId && before.bars === 2, 'a 2-bar Boba loop in D minor');
 await page.evaluate(async () => {
-  const { openSheets } = await import('/boba/js/ui/sheets.js');
-  openSheets.track(window.bubbloop.project.tracks.find((t) => t.role === 'pads'));
+  const { openSheets } = await import('/boba/js/ui/sheets.js'), { selectTrack } = await import('/boba/js/ui/app.js');
+  selectTrack(window.bubbloop.project.tracks.find((t) => t.role === 'pads').id);
+  document.querySelector('[data-tool="chord"]').click();
 });
-const btn = page.locator('[data-act="cozy"]');
-check(await btn.isVisible(), 'a chords track\'s menu has "Add chords in Cozy"');
+const btn = page.locator('[data-sister="chords"]');
+check(await btn.isVisible(), 'a chords track\'s Chords menu starts with "Add chords in Cozy Chords"');
 await btn.click();
 await page.waitForURL(/\/chords\//, { timeout: 60000 }).catch(async () => console.log('stuck:', await page.evaluate(() => document.getElementById('toast') && document.getElementById('toast').textContent), errors));
 await page.waitForFunction(() => window.cozy && document.getElementById('toboba'), null, { timeout: 30000 });
 const cozy = await page.evaluate(async () => {
   const c = window.cozy, { beatOf } = await import('/chords/js/engine.js'), B = beatOf(c.S.beat);
-  return { beat: c.S.beat, key: c.S.key, mode: c.S.mode, bpm: c.S.bpm, bars: c.S.bars, dur: B.backing && B.backing.buf.duration, label: document.getElementById('key').textContent, url: location.search };
+  return { cleared: c.take === null && localStorage.getItem('cozy.take') === 'null', chip: document.getElementById('beat').textContent, bpmHidden: document.getElementById('bpm').hidden, beat: c.S.beat, key: c.S.key, mode: c.S.mode, bpm: c.S.bpm, bars: c.S.bars, dur: B.backing && B.backing.buf.duration, label: document.getElementById('key').textContent, url: location.search };
 });
 const loopDur = 2 * 4 * 60 / 92;
 check(cozy.beat.startsWith('boba:') && cozy.key === 2 && cozy.mode === 'minor' && cozy.bpm === 92 && cozy.label === 'D minor' && cozy.url === '',
   `Cozy opens in the song's key and tempo with Boba's loop as its beat (${cozy.label}, ${cozy.bpm} bpm)`);
+check(cozy.cleared, 'the take Cozy had is cleared for the Boba loop');
+check(cozy.chip === 'Boba A' && cozy.bpmHidden, `the Beat chip says ${cozy.chip}; the tempo chip steps aside (the loop keeps its tempo)`);
 check(Math.abs(cozy.dur - loopDur) < 0.002 && cozy.bars === 4, `the loop is exactly 2 bars long (${cozy.dur.toFixed(3)} s), takes are 4 bars`);
 // it sounds, and a take starts at the top of the loop
 const live = await page.evaluate(async () => {

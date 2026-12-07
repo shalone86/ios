@@ -365,6 +365,7 @@ function chord() {
   const sc = SCALES.find((x) => x.id === p.scale) || SCALES[0];
   show(`
     <h2>Chords</h2>
+    ${t.role === 'pads' || t.role === 'melody' ? sisterButton('chords') : ''}
     <p class="sub">One bubble, a whole chord. They are built from the song's key, so they always fit.</p>
     <div class="list">${CHORDS.map((c) => `<button class="item ${c.id === t.chord ? 'on' : ''}" data-chord="${c.id}"><span class="sp"><b>${c.name}</b><small>${c.hint}</small></span>${c.id === t.chord ? icon('check') : ''}</button>`).join('')}</div>
     ${adv ? `<h3>Per bubble (advanced)</h3>
@@ -372,6 +373,7 @@ function chord() {
     ${[0, 1, 2, 3, 4].map((c) => `<div class="field" style="align-items:flex-start"><span style="min-width:34px;padding-top:8px">${KEY_NAMES[(p.key + sc.steps[c]) % 12]}</span><div class="scroll-x" style="flex:1;padding:2px 0">
       <button class="pill small ${own[c] ? '' : 'on'}" data-own="${c}:">Track</button>${CHORDS.map((k) => `<button class="pill small ${own[c] === k.id ? 'on' : ''}" data-own="${c}:${k.id}">${k.name}</button>`).join('')}</div></div>`).join('')}` : '<p class="sub" style="margin-top:10px">Want a different chord type on each bubble? Turn on Advanced mode in the song menu settings.</p>'}
   `, (root) => {
+    goSister(root, t);
     on(root, '[data-chord]', (b) => {
       t.chord = b.dataset.chord;
       if (!adv) closeSheet(); else chord();
@@ -658,6 +660,26 @@ function drumSounds(t) {
   });
 }
 
+// ---------- out to a sister app and back (Cozy Chords for chords, Pop Pads for drums) ----------
+// A big button at the top of the Chords and Grooves menus; the app opens with
+// this loop playing, and its ↩ Boba button brings what you made back here.
+const SISTER = {
+  chords: { label: 'Add chords in Cozy Chords ↗', sub: "opens in this song's key and tempo with this loop as its beat; ↩ Boba brings the take back as new tracks" },
+  pop: { label: 'Make the beat in Pop Pads ↗', sub: "this loop plays there without these drums; ↩ Boba brings the beat back as a new drum track" },
+};
+const sisterButton = (which) => (isNative ? '' : `<button class="item sister" data-sister="${which}"><span class="sp"><b>${SISTER[which].label}</b><small>${SISTER[which].sub}</small></span></button>`);
+function goSister(root, t) {
+  on(root, '[data-sister]', (b) => {
+    const p = app.project, which = b.dataset.sister;
+    if (which === 'chords' && S.sectionIsEmpty(p.sections[p.cur])) { toast('Make a loop first: Cozy plays it as its beat'); return; }
+    const was = b.innerHTML;
+    b.disabled = true; b.querySelector('b').textContent = 'Getting the loop ready…';
+    if (app.engine.playing) app.engine.stop();
+    S.saveProject(p);
+    import('./sister.js').then((m) => m.toSister(which, p, t)).catch((e) => { b.disabled = false; b.innerHTML = was; toast(`Could not do that: ${e.message}`); });
+  });
+}
+
 function grooves() {
   const p = app.project, st = app.settings;
   const t = curTrack().role === 'drums' ? curTrack() : p.tracks.find((x) => x.role === 'drums');
@@ -667,6 +689,7 @@ function grooves() {
   const hasNotes = S.trackEvents(p, p.cur, t.id).length > 0;
   show(`
     <h2>Drum grooves</h2>
+    ${sisterButton('pop')}
     <p class="sub">Drop a beat into this loop, then change it: tap extra hits over the top, or open Steps to edit it note by note.</p>
     <h3>Yours</h3>
     ${mine.length ? `<div class="list">${mine.map((g) => `<div class="item"><button class="sp" data-mine="${g.id}" style="text-align:left"><b>${esc(g.name)}</b><small>${g.len / 384} bar${g.len > 384 ? 's' : ''}</small></button><button class="pill round small danger" data-gdel="${g.id}" aria-label="Delete ${esc(g.name)}">${icon('trash')}</button></div>`).join('')}</div>` : '<p class="sub">None yet. Make a beat you like, then keep it here to reuse in any song.</p>'}
@@ -674,6 +697,7 @@ function grooves() {
     <div class="field" style="margin-top:14px"><span>Built-in grooves</span><span style="flex:1"></span><button class="toggle ${st.builtin ? 'on' : ''}" id="g-builtin" aria-label="Show built-in grooves"></button></div>
     ${st.builtin ? `<div class="cards">${PATTERNS.map((g) => `<button class="card" data-groove="${g.id}"><b>${g.name}</b><small>${g.mood}</small></button>`).join('')}</div>` : '<p class="sub">Hidden. Only grooves you made are offered.</p>'}
   `, (root) => {
+    goSister(root, t);
     const start = async (label) => {
       afterEdit();
       await app.engine.wake(p);
@@ -744,7 +768,7 @@ function track(t) {
     <h2>${trackMascot(t).replace('class="mascot ', 'style="width:34px;height:34px;vertical-align:middle;margin-right:6px" class="mascot ')}${esc(t.name)}</h2>
     <input type="text" id="k-name" maxlength="18" value="${esc(t.name)}" aria-label="Track name">
     <div class="wrap" style="margin-top:10px">
-      ${t.role === 'drums' ? '<button class="pill" data-act="grooves">Grooves</button><button class="pill" data-act="sounds">Sounds ▾</button>' : `<button class="pill" data-act="inst">${esc(instrumentById(t.inst).name)} ▾</button>`}
+      ${t.role === 'drums' ? '<button class="pill" data-act="grooves">Grooves</button>' : `<button class="pill" data-act="inst">${esc(instrumentById(t.inst).name)} ▾</button>`}
       <button class="pill" data-act="left">${icon('left')}Move</button>
       <button class="pill" data-act="right">Move${icon('right')}</button>
       <button class="pill" data-act="snap">Snap to grid</button>
@@ -752,12 +776,6 @@ function track(t) {
       <button class="pill" data-act="clear">Clear this loop</button>
       <button class="pill danger" data-act="del">${icon('trash')}Remove track</button>
     </div>
-    ${(t.role === 'pads' || t.role === 'melody') && !isNative ? `<h3 style="margin-top:16px">With a sister app</h3>
-    <div class="wrap"><button class="pill" data-act="cozy">Add chords in Cozy ↗</button></div>
-    <p class="sub">Cozy Chords opens in this song's key and tempo, with this loop playing as its beat. Record a take, then ↩ Boba brings it back here as new tracks.</p>` : ''}
-    ${t.role === 'drums' && !isNative ? `<h3 style="margin-top:16px">With a sister app</h3>
-    <div class="wrap"><button class="pill" data-act="pop">Make the beat in Pop Pads ↗</button></div>
-    <p class="sub">Pop Pads opens at this song's tempo, with this loop playing without these drums. Make a beat, then ↩ Boba brings it back here as a new drum track (and these drums nap in this loop).</p>` : ''}
   `, (root) => {
     const name = root.querySelector('#k-name');
     name.addEventListener('input', () => { t.name = name.value.trim() || 'Track'; renderAll(); touch(); });
@@ -766,16 +784,6 @@ function track(t) {
       if (act === 'inst') instrument(t);
       else if (act === 'duck') { t.duck = !t.duck ? 0.6 : t.duck < 1 ? 1 : 0; touch(); track(t); toast(t.duck ? 'Dips every time a kick lands' : 'Ducking off'); }
       else if (act === 'grooves') { selectTrack(t.id); grooves(); }
-      else if (act === 'sounds') { selectTrack(t.id); drumSounds(t); }
-      else if (act === 'cozy' || act === 'pop') {
-        const sec = p.sections[p.cur];
-        if (act === 'cozy' && S.sectionIsEmpty(sec)) { toast('Make a loop first: Cozy plays it as its beat'); return; }
-        const was = b.textContent;
-        b.disabled = true; b.textContent = 'Getting the loop ready…';
-        if (app.engine.playing) app.engine.stop();
-        S.saveProject(p);
-        import('./sister.js').then((m) => m.toSister(act === 'cozy' ? 'chords' : 'pop', p, t)).catch((e) => { b.disabled = false; b.textContent = was; toast(`Could not do that: ${e.message}`); });
-      }
       else if (act === 'left' || act === 'right') { if (S.moveTrack(p, t.id, act === 'left' ? -1 : 1)) { renderAll(); touch(); } }
       else if (act === 'snap') { S.quantizeTrack(p, p.cur, t.id, p.quant || STEP); afterEdit(); closeSheet(); toast('Snapped to the grid'); }
       else if (act === 'clear') { S.clearTrack(p, p.cur, t.id); afterEdit(); closeSheet(); toast(`${t.name} cleared`); }

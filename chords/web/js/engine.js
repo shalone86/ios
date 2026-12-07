@@ -88,7 +88,7 @@ export function addGroove(id, g) {
 export function addBacking(id, b) {
   const n = Math.round(b.bars * 4 * 60 / b.bpm * b.sr), buf = new AudioBuffer({ length: n, sampleRate: b.sr, numberOfChannels: 2 });
   [b.L, b.R].forEach((pcm, c) => { const d = new Float32Array(n); for (let i = 0; i < Math.min(n, pcm.length); i++) d[i] = pcm[i] / 32768; buf.copyToChannel(d, c); });
-  const beat = { id, name: b.name, hint: `from Boba Beats · its ${b.bars}-bar loop at ${b.bpm} bpm`, steps: 16, swing: 0, bpm: b.bpm,
+  const beat = { id, name: b.name, short: b.short, hint: `from Boba Beats · its ${b.bars}-bar loop at ${b.bpm} bpm`, steps: 16, swing: 0, bpm: b.bpm,
     backing: { cyc: b.bars * 16, bars: b.bars, buf } };
   GROOVES.set(id, beat);
   return beat;

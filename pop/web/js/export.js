@@ -73,7 +73,7 @@ export function patternMidi(song, { loops = 1 } = {}) {
         let lane = lanes.drums, notes = [pad.gm], len = (k) => Math.max(2, Math.round((tps / k) * 0.9));
         if (pad.tone) {
           lane = lanes[pad.tone] = lanes[pad.tone] || { name: pad.name, ch: CH[pad.tone], ev: [] };
-          const root = midiOf(pad.params.f) + Math.round(tw.pitch || 0);
+          const root = midiOf(pad.params.f) + Math.round(tw.pitch || 0) + (song.tune || 0);
           notes = (pad.params.notes || [0]).map((n) => root + n).filter((n) => n >= 0 && n < 128);
           len = () => Math.max(2, Math.round(tps * Math.max(0.25, tw.len || 1)) - 1);
         }
@@ -278,7 +278,7 @@ export async function bobaSong(song, grid = null) {
     const hits = [];
     order.forEach((pi, sec) => {
       for (let st = 0; st < STEPS; st++) if (on(pi, i, st)) {
-        const tw = padAt(song, pi, i, st), root = base + Math.round(tw.pitch || 0);
+        const tw = padAt(song, pi, i, st), root = base + Math.round(tw.pitch || 0) + (song.tune || 0);
         notes.forEach((n, j) => hits.push({ sec, st, tw, m: root + n, off: ticks(j * arp) }));
       }
     });

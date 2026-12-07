@@ -378,19 +378,20 @@ const flav = await page.evaluate(async () => {
   const b = window.bubbloop, p = b.project, t = p.tracks.find((x) => x.role === 'drums');
   const { openSheets } = await import('/js/ui/sheets.js'), X = await import('/js/samples.js');
   const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
-  openSheets.track(t);
-  for (let k = 0; k < 40 && !document.querySelector('[data-act="sounds"]'); k++) await wait(50);
-  document.querySelector('[data-act="sounds"]').click();
+  const { selectTrack } = await import('/js/ui/app.js'); selectTrack(t.id); await wait(100);
+  const label0 = document.querySelector('[data-tool="drumsound"]').textContent;
+  document.querySelector('[data-tool="drumsound"]').click();
   for (let k = 0; k < 40 && !document.querySelector('[data-snd="lime"]'); k++) await wait(50);
   const b1 = document.querySelector('[data-snd="lime"]'); b1.click();
   for (let k = 0; k < 200 && b1.disabled; k++) await wait(50);
   let peak = 0; for (const id of Object.values(t.smp.kit)) for (const v of X.getSample(id).buffer.getChannelData(0)) peak = Math.max(peak, Math.abs(v));
-  const out = { inst: t.inst, flavor: t.flavor, n: Object.keys(t.smp.kit).length, peak, boom: X.getSample(t.smp.kit[0]).name, chip: (document.querySelector('[data-tool="drumsound"]') || {}).textContent };
+  const out = { label0, inst: t.inst, flavor: t.flavor, n: Object.keys(t.smp.kit).length, peak, boom: X.getSample(t.smp.kit[0]).name, chip: (document.querySelector('[data-tool="drumsound"]') || {}).textContent };
   document.querySelector('[data-snd="boba"]').click(); await wait(100);
   out.back = t.inst;
   document.getElementById('scrim').click();
   return out;
 });
+check(flav.label0 === 'Sounds: Boba kit ▾', 'a drum track shows its Sounds right on the main page');
 check(flav.inst === 'sampler' && flav.flavor === 'lime' && flav.n >= 12 && Math.abs(flav.peak - 0.9) < 0.02 && /Lime/.test(flav.boom) && flav.chip === 'Sounds: Lime ▾' && flav.back === 'drums',
   `a drum track can play a Pop Pads flavor (${flav.n} drums, ${flav.boom} on Boom, peak ${flav.peak.toFixed(2)}) and go back to Boba's kit`);
 check(fs.readFileSync(new URL('../web/js/popkits.js', import.meta.url), 'utf8') === fs.readFileSync(new URL('../../pop/web/js/kits.js', import.meta.url), 'utf8'), 'the flavors are the same recipes as Pop Pads (popkits.js matches its kits.js)');

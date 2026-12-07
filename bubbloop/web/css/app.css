@@ -376,6 +376,7 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border: 0; bord
 .card small { display: block; font-size: 11px; color: var(--ink-soft); line-height: 1.2; margin-top: 1px; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .item { display: flex; align-items: center; gap: 10px; background: #fff; border: 1.5px solid #ecdff5; border-radius: 16px; padding: 9px 12px; text-align: left; width: 100%; }
+.item.sister { margin: 2px 0 12px; border-color: var(--accent, #c9a6ff); background: #faf5ff; }
 .item b { font-weight: 700; font-size: 15px; display: block; }
 .item small { font-size: 12px; color: var(--ink-soft); }
 .item .sp { flex: 1; min-width: 0; }

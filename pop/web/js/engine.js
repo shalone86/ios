@@ -86,19 +86,21 @@ const mod16 = (n) => ((n % STEPS) + STEPS) % STEPS;
 export const INTERVALS = [-12, -7, -5, -4, -3, 0, 3, 4, 5, 7, 12];
 const isTonal = (i) => TONAL.includes(i);
 // the buffer for pad i played with settings tw, and what pitch is left for speed to do
-export function voiceFor(kit, bufs, i, tw, sr) {
+// tune: the song's key, in semitones from C (the tuned pads follow it; the drums don't)
+export function voiceFor(kit, bufs, i, tw, sr, tune = 0) {
   if (!isTonal(i)) return [bufs[i], tw];
+  if (tune) tw = { ...tw, pitch: (tw.pitch || 0) + tune };
   const st = Math.round(tw.pitch || 0);
   const b = st ? toneNow(kit, i, st, sr) : bufs[i];
   return b ? [b, { ...tw, pitch: (tw.pitch || 0) - st }] : [bufs[i], tw];
 }
 // every pitch a song asks of its tuned pads, made ready (for exports)
 export async function warmTones(song, sr, extra = INTERVALS) {
-  const want = new Set();
+  const want = new Set(), k = song.tune || 0;
   for (const i of TONAL) {
-    for (const st of extra) want.add(`${i}:${st}`);
-    want.add(`${i}:${Math.round(tweakOf(song, i).pitch)}`);
-    for (const m of song.motion || []) { const l = m && m.pads[i] && m.pads[i].pitch; if (l) for (const v of l) if (v != null) want.add(`${i}:${Math.round(v)}`); }
+    for (const st of extra) want.add(`${i}:${st + k}`);
+    want.add(`${i}:${Math.round(tweakOf(song, i).pitch) + k}`);
+    for (const m of song.motion || []) { const l = m && m.pads[i] && m.pads[i].pitch; if (l) for (const v of l) if (v != null) want.add(`${i}:${Math.round(v) + k}`); }
   }
   await Promise.all([...want].map((k) => { const [i, st] = k.split(':').map(Number); return renderTone(song.kit, i, st, sr); }));
 }
@@ -383,7 +385,7 @@ export class PopEngine {
   }
   hit(i, t = this.ctx.currentTime, quiet = false, tw = tweakOf(this.song, i)) {
     if (!this.bufs) return;
-    const [buf, left] = voiceFor(this.song.kit, this.bufs, i, tw, this.ctx.sampleRate);
+    const [buf, left] = voiceFor(this.song.kit, this.bufs, i, tw, this.ctx.sampleRate, this.song.tune || 0);
     this.graph.play(i, buf, t, left);
     if (this.onHit) { const d = Math.max(0, (t - this.ctx.currentTime) * 1000); setTimeout(() => this.onHit(i, quiet), d); }
   }
@@ -451,7 +453,7 @@ export async function renderSong(song, { loops = 1, solo = null, sr = 44100, tai
       for (let i = 0; i < 16; i++) {
         if (!((pat[i] >> s) & 1) || (solo != null && solo !== i)) continue;
         const tw = padAt(song, pi, i, s), k = Math.max(1, Math.min(4, Math.round(tw.rep || 1))), at = Math.max(0, t + (tw.nudge || 0) * sd);
-        const [buf, left] = voiceFor(song.kit, bufs, i, tw, sr);
+        const [buf, left] = voiceFor(song.kit, bufs, i, tw, sr, song.tune || 0);
         for (let j = 0; j < k; j++) graph.play(i, buf, at + (j * sd) / k, j ? { ...left, vol: left.vol * Math.pow(0.85, j) } : left);
       }
     }
