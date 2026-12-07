@@ -134,22 +134,28 @@ export async function deliver(bytes, name, mime) {
 }
 
 // ---------- handing the beat to Boba Beats ----------
-// A Boba Beats song: a "Pop Pads" sampler track holding the drums as they
-// sound here (pitch, length, filter, crush and volume baked in), placed on
-// Boba's bubbles in the same 4×4 layout, with the pattern (or chain) as its
-// notes; plus Boba's usual bass, chords and melody tracks, empty.
+// Each sound goes across as it sounds here (pitch, length, filter, crush,
+// volume and the mix's FX baked in); see bobaSong below for where it lands.
 const B_PPQ = 96, B_STEP = 24, B_BAR = 384, B_COLS = 5;
 const bid = () => Math.random().toString(36).slice(2, 10);
 
 // One drum as a one-shot for Boba's sampler, with its settings and the mix
 // (filter, drive, crush and the reverb's tail) baked in. `tw`: the settings
 // for this version of the drum (its own, or a step's).
-async function padSample(song, i, tw, sr) {
+// `single`: a chord pad as one note (its root), for Boba to play note by note.
+async function padSample(song, i, tw, sr, single = false) {
   const { Graph, voiceFor } = await import('./engine.js');
-  const { renderKit, renderTone, TONAL } = await import('./kits.js');
-  const bufs = await renderKit(song.kit, sr);
-  if (TONAL.includes(i)) await renderTone(song.kit, i, Math.round(tw.pitch || 0), sr);
-  let buf; [buf, tw] = voiceFor(song.kit, bufs, i, tw, sr);
+  const { renderKit, renderTone, renderVariant, TONAL } = await import('./kits.js');
+  let buf;
+  if (single) {
+    const st = Math.round(tw.pitch || 0);
+    buf = await renderVariant(song.kit, i, st, sr, { notes: [0] });
+    tw = { ...tw, pitch: (tw.pitch || 0) - st };
+  } else {
+    const bufs = await renderKit(song.kit, sr);
+    if (TONAL.includes(i)) await renderTone(song.kit, i, Math.round(tw.pitch || 0), sr);
+    [buf, tw] = voiceFor(song.kit, bufs, i, tw, sr);
+  }
   const rate = Math.pow(2, tw.pitch / 12), verb = (song.fx.verb || 0) > 0.02 ? 1.1 : 0;
   const len = buf.duration / rate * Math.max(0.04, tw.len) + 0.03 + verb;
   const ctx = new OfflineAudioContext(2, Math.ceil(len * sr), sr);
@@ -167,91 +173,159 @@ async function padSample(song, i, tw, sr) {
   return { name: KITS[song.kit].pads[i].name, sr, data };
 }
 // Boba levels its own samples to 90% of full scale and plays every sampler
-// sound relative to that; Pop's drums come out of its mix much lower. So the
-// whole kit is raised together until its loudest drum peaks at 90%, which
-// keeps the balance between the drums exactly as it was in Pop Pads.
-function packForBoba(drums) {
-  let top = 0;
-  for (const d of drums) for (const v of d.data) top = Math.max(top, Math.abs(v));
-  const g = top > 0 ? 0.9 / top : 1;
+// sound relative to that; Pop's drums come out of its mix much lower. So a
+// set of sounds is raised together (by `g`, or until its loudest peaks at
+// 90%), which keeps the balance between them exactly as it was in Pop Pads.
+const topOf = (sounds) => { let top = 0; for (const d of sounds) for (const v of d.data) top = Math.max(top, Math.abs(v)); return top; };
+function packForBoba(drums, g = null) {
+  if (g == null) { const top = topOf(drums); g = top > 0 ? 0.9 / top : 1; }
   return drums.map((d) => {
     const pcm = new Int16Array(d.data.length);
     for (let k = 0; k < pcm.length; k++) pcm[k] = Math.max(-32768, Math.min(32767, Math.round(d.data[k] * g * 32767)));
     const bytes = new Uint8Array(pcm.buffer);
     let s = ''; for (let k = 0; k < bytes.length; k += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
-    return { name: d.name, root: 60, pitched: false, sr: d.sr, pcm: btoa(s) };
+    return { name: d.name, root: d.root ?? 60, pitched: d.root != null, sr: d.sr, pcm: btoa(s) };
   });
 }
 
-// Boba's bubbles not used by the 4×4 layout: the right-hand column and the top row
-const SPARE = [4, 9, 14, 19, 24, 20, 21, 22, 23];
+// Boba's grid: five rows of its five-note scale, from a floor per role
+// (the same as Cozy Chords' hand-over and Boba's own theory.js)
+const B_ROWS = 5;
+const B_STEPS = { major: [0, 2, 4, 7, 9], minor: [0, 3, 5, 7, 10] };
+const B_FLOOR = { bass: 28, pads: 41, melody: 45 };
+// the GM note of each of Boba's 25 drum bubbles, in order (its drums.js), and their families
+const B_GM = [36, 35, 38, 40, 38, 42, 42, 44, 46, 39, 41, 45, 47, 48, 50, 51, 49, 70, 82, 54, 67, 37, 56, 76, 81];
+const B_KIND = { 35: 'kick', 36: 'kick', 38: 'snare', 39: 'snare', 40: 'snare', 37: 'snare', 42: 'hat', 44: 'hat', 46: 'hat', 41: 'tom', 43: 'tom', 45: 'tom', 47: 'tom', 48: 'tom', 50: 'tom', 49: 'cym', 51: 'cym', 57: 'cym', 70: 'perc', 82: 'perc', 54: 'perc', 56: 'perc', 63: 'perc', 76: 'perc', 77: 'perc', 81: 'perc', 67: 'perc' };
+function octFor(ms, role, key) {
+  const floor = B_FLOOR[role], root0 = floor + ((key - floor) % 12 + 12) % 12;
+  const lo = Math.min(...ms), hi = Math.max(...ms);
+  let oct = Math.floor((lo - root0) / 12);
+  while (oct > -2 && hi > root0 + 12 * oct + 12 * (B_ROWS - 1) + 11) oct++;
+  return Math.max(-2, Math.min(2, oct));
+}
+// a MIDI note as a bubble: row, column, and a sharp or flat (a) when it is off the scale
+export function bobaCell(m, role, key, mode, oct) {
+  const steps = B_STEPS[mode] || B_STEPS.major, floor = B_FLOOR[role];
+  const root = floor + ((key - floor) % 12 + 12) % 12 + 12 * oct;
+  let best = null;
+  for (let r = 0; r < B_ROWS; r++) for (let c = 0; c < B_COLS; c++) {
+    const a = m - (root + 12 * r + steps[c]);
+    if (!best || Math.abs(a) < Math.abs(best.a) || (Math.abs(a) === Math.abs(best.a) && a > 0)) best = { r, c, a };
+  }
+  return best;
+}
+const midiOf = (f) => Math.round(69 + 12 * Math.log2(f / 440));
+const middle = (ms) => [...ms].sort((a, b) => a - b)[ms.length >> 1];
 
+// The beat as a Boba song.
+// - The drums are a real Boba drum track: each sound on the bubble of the
+//   Boba drum it is (kick on Boom, snare on Crack...), so the track's Sounds
+//   button can switch between these and Boba's own kit. Versions a step
+//   changed (pitch, length, filter, crush) get bubbles of their own.
+// - The bass, chord and lead are notes on Boba's scale grid, played by a
+//   keyboard sampler of the Pop sound; a chord pad is split into its notes.
+//   So any of them can be switched to another Boba instrument and keep the
+//   right notes.
 export async function bobaSong(song) {
   const { padAt, tweakOf } = await import('./engine.js');
   const { TONAL } = await import('./kits.js');
+  const kit = KITS[song.kit], KEY = 0, MODE = 'minor';      // every Pop kit is tuned to C minor
   const chain = song.chain.length > 1 ? song.chain.slice() : [song.cur];
   // one Boba section (loop) per pattern, in the order they first appear; the
   // chain becomes Boba's song, so any length comes across
   const order = [...new Set(chain)];
+  const on = (pi, i, st) => (song.patterns[pi][i] >> st) & 1;
   const used = [...Array(16).keys()].filter((i) => order.some((pi) => song.patterns[pi][i]));
   const drumsUsed = used.filter((i) => !TONAL.includes(i)), tonalUsed = used.filter((i) => TONAL.includes(i));
-  const hits = (i) => { const out = []; for (const pi of order) for (let st = 0; st < STEPS; st++) if ((song.patterns[pi][i] >> st) & 1) out.push(padAt(song, pi, i, st)); return out; };
-  // every version of each sound: its own settings, and each different set a step gives it
   const look = (tw) => JSON.stringify(['pitch', 'len', 'filt', 'vol', 'crush'].map((k) => +(tw[k] || 0).toFixed(3)));
-  const versions = [];                // { i, tw, slot, lane }
-  const slotOf = new Map();           // `${i}|${key}` -> Boba slot
-  // the drums: Boba's bubbles in the same 4×4 layout, extra versions on the spare bubbles
-  let spare = 0;
+  const ticks = (s) => Math.round(s * song.bpm / 60 * B_PPQ);
+
+  // the drums: their own settings first (on the matching Boba drum), then each version a step makes
+  const taken = new Set(), versions = [], slotOf = new Map();
+  const freeSlot = (gm) => {
+    let s = B_GM.findIndex((g, k) => g === gm && !taken.has(k));
+    if (s < 0 && B_KIND[gm]) s = B_GM.findIndex((g, k) => B_KIND[g] === B_KIND[gm] && !taken.has(k));
+    if (s < 0) s = [...B_GM.keys()].reverse().find((k) => !taken.has(k)) ?? -1;
+    if (s >= 0) taken.add(s);
+    return s;
+  };
   for (const i of drumsUsed) {
-    const own = tweakOf(song, i), slot = Math.floor(i / 4) * B_COLS + (i % 4);
-    versions.push({ i, tw: own, slot, lane: 'drums' }); slotOf.set(`${i}|${look(own)}`, slot);
+    const own = tweakOf(song, i), slot = freeSlot(kit.pads[i].gm);
+    versions.push({ i, tw: own, slot }); slotOf.set(`${i}|${look(own)}`, slot);
   }
   for (const pi of order) for (let st = 0; st < STEPS; st++) for (const i of drumsUsed) {
-    if (!((song.patterns[pi][i] >> st) & 1)) continue;
-    const tw = padAt(song, pi, i, st), key = look(tw);
-    if (slotOf.has(`${i}|${key}`) || spare >= SPARE.length) continue;
-    const slot = SPARE[spare++];
-    versions.push({ i, tw, slot, lane: 'drums' }); slotOf.set(`${i}|${key}`, slot);
+    if (!on(pi, i, st)) continue;
+    const tw = padAt(song, pi, i, st), key = `${i}|${look(tw)}`;
+    if (slotOf.has(key) || taken.size >= 25) continue;
+    const slot = freeSlot(kit.pads[i].gm);
+    versions.push({ i, tw, slot, extra: true }); slotOf.set(key, slot);
   }
-  // the bass, chord and lead: each its own Boba track, one bubble per note it
-  // plays, low to high from the bottom-left, so the tune reads up the grid
-  for (const i of tonalUsed) {
-    const seen = new Map();
-    for (const tw of hits(i)) { const key = look(tw); if (!seen.has(key)) seen.set(key, tw); }
-    [...seen.entries()].sort((x, y) => (x[1].pitch || 0) - (y[1].pitch || 0)).slice(0, 25)
-      .forEach(([key, tw], k) => { versions.push({ i, tw, slot: k, lane: i }); slotOf.set(`${i}|${key}`, k); });
-  }
-  const samples = {}, kits = { drums: {} };
-  const sounds = [];
+  const drumSounds = [];
   for (const v of versions) {
     const d = await padSample(song, v.i, v.tw, 44100);
-    if (v.lane === 'drums' && v.slot !== Math.floor(v.i / 4) * B_COLS + (v.i % 4)) d.name += ' ✦';
-    if (v.lane !== 'drums') { const p = Math.round(v.tw.pitch || 0); d.name += p ? ` ${p > 0 ? '+' : ''}${p}` : ''; }
-    sounds.push(d);
+    if (v.extra) d.name += ' ✦';
+    v.len = d.data.length / d.sr;
+    drumSounds.push(d);
   }
-  // everything raised together, so drums, bass and chords keep their balance
-  packForBoba(sounds).forEach((packed, k) => { const id = 's' + bid(); samples[id] = packed; (kits[versions[k].lane] = kits[versions[k].lane] || {})[versions[k].slot] = id; });
+
+  // the tuned pads: every note they play, and one sample at the middle one
+  const lanes = [];
+  for (const i of tonalUsed) {
+    const pad = kit.pads[i], role = ROLE[pad.tone], own = tweakOf(song, i);
+    const base = midiOf(pad.params.f), notes = pad.params.notes || [0], arp = pad.params.arp || 0;
+    const hits = [];
+    order.forEach((pi, sec) => {
+      for (let st = 0; st < STEPS; st++) if (on(pi, i, st)) {
+        const tw = padAt(song, pi, i, st), root = base + Math.round(tw.pitch || 0);
+        notes.forEach((n, j) => hits.push({ sec, st, tw, m: root + n, off: ticks(j * arp) }));
+      }
+    });
+    const ms = hits.map((h) => h.m), m = middle(ms), at = { ...own, pitch: m - base };
+    const d = await padSample(song, i, at, 44100, notes.length > 1);
+    // a chord's notes, played together, come back to the chord's own level
+    if (notes.length > 1) { const g = 1 / Math.sqrt(notes.length); for (let k = 0; k < d.data.length; k++) d.data[k] *= g; }
+    d.name = `${pad.name}`; d.root = m;
+    lanes.push({ i, role, own, hits, sound: d, len: d.data.length / d.sr, oct: octFor(ms, role, KEY) });
+  }
+
+  // the drums raised to the level of Boba's own kit; the tuned sounds by the
+  // same amount (so Pop's balance holds), unless that would clip them
+  const topD = topOf(drumSounds), topT = topOf(lanes.map((l) => l.sound));
+  const gD = topD > 0 ? 0.9 / topD : 1, gT = topT > 0 ? (topD > 0 ? Math.min(gD, 0.98 / topT) : 0.9 / topT) : 1;
+  const samples = {}, drumKit = {};
+  packForBoba(drumSounds, gD).forEach((x, k) => { const id = 's' + bid(); samples[id] = x; drumKit[versions[k].slot] = id; });
+  packForBoba(lanes.map((l) => l.sound), gT).forEach((x, k) => { const id = 's' + bid(); samples[id] = x; lanes[k].key = id; });
+
   const track = (role, name, inst, extra = {}) => ({ id: bid(), role, name, inst, vol: 0.8, pan: 0, oct: 0, rev: 0.1, dly: 0, chord: 'off', ...extra });
-  const ROLE = { bass: 'bass', chord: 'pads', lead: 'melody' };
-  const lanes = [];                   // [lane, track]
-  if (drumsUsed.length || !tonalUsed.length) lanes.push(['drums', track('melody', 'Pop Pads', 'sampler', { vol: 0.9, rev: 0, smp: { mode: 'kit', key: null, kit: kits.drums } })]);
-  for (const i of tonalUsed) { const pad = KITS[song.kit].pads[i]; lanes.push([i, track(ROLE[pad.tone], `Pop ${pad.name}`, 'sampler', { vol: 0.9, rev: 0, pan: 0, smp: { mode: 'kit', key: null, kit: kits[i] || {} } })]); }
+  const drumTrack = drumsUsed.length || !tonalUsed.length
+    ? track('drums', `Pop ${kit.name} drums`, 'sampler', { vol: 0.85, rev: 0, smp: { mode: 'kit', key: null, kit: drumKit } }) : null;
+  for (const l of lanes) l.track = track(l.role, `Pop ${kit.pads[l.i].name}`, 'sampler', { vol: 0.9, rev: 0, oct: l.oct, smp: { mode: 'keys', key: l.key, kit: {}, shift: 'classic' } });
   // Boba's own players, for whatever Pop Pads did not bring
-  const brought = new Set(tonalUsed.map((i) => ROLE[KITS[song.kit].pads[i].tone]));
+  const brought = new Set(lanes.map((l) => l.role));
   const others = [track('bass', 'Bass', 'bassGuitar', { rev: 0 }), track('pads', 'Pads', 'epiano', { vol: 0.7, rev: 0.3, chord: 'triad', pan: -0.1 }), track('melody', 'Melody', 'piano', { vol: 0.75, rev: 0.25, dly: 0.15, pan: 0.1 })]
     .filter((t) => !brought.has(t.role));
-  const tracks = [...lanes.map(([, t]) => t), ...others];
-  const sections = order.map((pi) => {
+  const tracks = [...(drumTrack ? [drumTrack] : []), ...lanes.map((l) => l.track), ...others];
+
+  // a hit, with its step repeats (ratchets) and nudge, as Boba notes
+  const place = (list, st, tw, cell, len, v, off = 0) => {
+    const k = Math.max(1, Math.min(4, Math.round(tw.rep || 1)));
+    for (let j = 0; j < k; j++) {
+      const t = Math.max(0, Math.min(B_BAR - 1, st * B_STEP + off + Math.round((tw.nudge || 0) * B_STEP + (j * B_STEP) / k)));
+      const d = Math.max(4, Math.min(B_BAR, k > 1 ? Math.round(B_STEP / k) : len));
+      list.push({ t, d, r: cell.r, c: cell.c, v: Math.min(1, j ? v * 0.82 : v), ...(cell.a ? { a: cell.a } : {}) });
+    }
+  };
+  const sections = order.map((pi, sec) => {
     const ev = Object.fromEntries(tracks.map((t) => [t.id, []]));
-    for (let st = 0; st < STEPS; st++) for (const i of used) {
-      if (!((song.patterns[pi][i] >> st) & 1)) continue;
-      const lane = TONAL.includes(i) ? i : 'drums', t = lanes.find(([l]) => l === lane)[1];
-      const tw = padAt(song, pi, i, st), slot = slotOf.get(`${i}|${look(tw)}`) ?? (lane === 'drums' ? Math.floor(i / 4) * B_COLS + (i % 4) : 0);
-      const k = Math.max(1, Math.min(4, Math.round(tw.rep || 1)));
-      for (let j = 0; j < k; j++) {
-        const at = Math.max(0, Math.min(B_BAR - 1, st * B_STEP + Math.round((tw.nudge || 0) * B_STEP + (j * B_STEP) / k)));
-        ev[t.id].push({ t: at, d: Math.max(4, Math.round(B_STEP / k)), r: Math.floor(slot / B_COLS), c: slot % B_COLS, v: j ? 0.7 : 0.85 });
-      }
+    if (drumTrack) for (let st = 0; st < STEPS; st++) for (const i of drumsUsed) {
+      if (!on(pi, i, st)) continue;
+      const tw = padAt(song, pi, i, st), slot = slotOf.get(`${i}|${look(tw)}`) ?? slotOf.get(`${i}|${look(tweakOf(song, i))}`);
+      const v = versions.find((x) => x.slot === slot);
+      place(ev[drumTrack.id], st, tw, { r: Math.floor(slot / B_COLS), c: slot % B_COLS }, ticks(v ? v.len : 0.3), 0.85);
+    }
+    for (const l of lanes) for (const h of l.hits) if (h.sec === sec) {
+      const len = ticks(l.len * (h.tw.len || 1) / (l.own.len || 1));
+      place(ev[l.track.id], h.st, h.tw, bobaCell(h.m, l.role, KEY, MODE, l.oct), len, Math.min(1, 0.85 * (h.tw.vol || 1) / (l.own.vol || 1)), h.off);
     }
     for (const list of Object.values(ev)) list.sort((a, b) => a.t - b.t);
     return { bars: 1, ev, fx: [], mute: {} };
@@ -264,12 +338,13 @@ export async function bobaSong(song) {
   }
   const now = Date.now();
   return {
-    v: 1, id: bid(), name: `Pop Pads ${KITS[song.kit].name} beat`, created: now, modified: now,
-    bpm: song.bpm, swing: Math.min(1, song.swing * 1.32), key: 0, scale: 'minor', quant: B_STEP, metro: true, master: 'sweet',
+    v: 1, id: bid(), name: `Pop Pads ${kit.name} beat`, created: now, modified: now,
+    bpm: song.bpm, swing: Math.min(1, song.swing * 1.32), key: KEY, scale: MODE, quant: B_STEP, metro: false, mv: 2, master: 'sweet',
     tracks, sections, cur: 0, song: chain.length > 1 ? songBlocks : [], latch: {}, space: { rev: 'hall', dly: 'ping' },
     samples,
   };
 }
+const ROLE = { bass: 'bass', chord: 'pads', lead: 'melody' };
 
 // The website: Pop Pads and Boba Beats share this site's storage, so the song
 // waits in IndexedDB and Boba picks it up when it opens with ?from=pop.

@@ -569,6 +569,12 @@ export function renderTone(id, i, st, sr) {
   if (!tones.has(key)) tones.set(key, (st ? renderPad(KITS[id], KITS[id].pads[i], sr, i, st) : renderKit(id, sr).then((b) => b[i])).then((b) => { ready.set(key, b); return b; }));
   return tones.get(key);
 }
+// A pad with some of its settings changed (Boba's hand-over plays a chord
+// pad one note at a time), levelled on its own.
+export function renderVariant(id, i, st, sr, params) {
+  const kit = KITS[id], pad = kit.pads[i];
+  return renderPad({ ...kit, name: `${kit.name}~${JSON.stringify(params)}` }, { ...pad, params: { ...pad.params, ...params } }, sr, i, st);
+}
 export function toneNow(id, i, st, sr) {
   const b = ready.get(`${id}@${sr}#${i}:${st}`);
   if (!b) renderTone(id, i, st, sr);
