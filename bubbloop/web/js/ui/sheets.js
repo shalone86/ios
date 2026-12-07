@@ -619,6 +619,45 @@ function copyBlock(i) {
   });
 }
 
+// ---------- a drum track's sounds: Boba's kit, the ones it came with, or a Pop Pads flavor ----------
+export const soundsName = (t) => (t.inst !== 'sampler' ? 'Boba kit' : t.flavor ? t.flavorName || 'Pop' : 'brought in');
+function drumSounds(t) {
+  import('../flavors.js').then(({ FLAVORS }) => {
+    const own = t.flavor ? t.brought : t.smp && t.smp.kit;
+    const hasOwn = own && Object.keys(own).length > 0, now = t.inst !== 'sampler' ? 'boba' : t.flavor || 'brought';
+    show(`
+      <h2>Drum sounds</h2>
+      <p class="sub">The same pattern, played by another kit. Each sound sits on the bubble of the drum it is, so the beat stays a beat.</p>
+      <div class="cards">
+        <button class="card ${now === 'boba' ? 'on' : ''}" data-snd="boba"><b>Boba kit</b><small>the usual</small></button>
+        ${hasOwn ? `<button class="card ${now === 'brought' ? 'on' : ''}" data-snd="brought"><b>Brought in</b><small>the sounds it came with</small></button>` : ''}
+      </div>
+      <h3>Pop Pads flavors</h3>
+      <div class="cards">${FLAVORS.map((f) => `<button class="card ${now === f.id ? 'on' : ''}" data-snd="${f.id}"><b>${esc(f.name)}</b><small>${esc(f.style)}</small></button>`).join('')}</div>
+    `, (root) => on(root, '[data-snd]', async (b) => {
+      const was = b.innerHTML; b.disabled = true;
+      try {
+        const which = b.dataset.snd;
+        if (which === 'boba') t.inst = 'drums';
+        else if (which === 'brought') { t.smp = { mode: 'kit', key: null, kit: { ...(t.flavor ? t.brought : t.smp.kit) } }; t.flavor = null; delete t.flavorName; delete t.brought; t.inst = 'sampler'; }
+        else {
+          b.innerHTML = '<b>Mixing…</b>';
+          const { flavorKit } = await import('../flavors.js');
+          const kit = await flavorKit(which);
+          if (!t.flavor && t.smp && t.smp.kit && Object.keys(t.smp.kit).length) t.brought = t.smp.kit;   // kept, to come back to
+          t.smp = { mode: 'kit', key: null, kit }; t.flavor = which; t.flavorName = FLAVORS.find((f) => f.id === which).name; t.inst = 'sampler';
+        }
+        app.engine.syncTrack(t); touch(); renderAll();
+        root.querySelectorAll('[data-snd]').forEach((x) => x.classList.toggle('on', x === b));
+        // a taste: kick, hat, snare, hat
+        const e = app.engine;
+        if (e.ready && !e.playing) [0, 5, 2, 5].forEach((pad, i) => e.g.playCell(t, Math.floor(pad / 5), pad % 5, undefined, 0.9, e.now + 0.03 + i * 0.14, 0.1));
+      } catch (err) { toast(`Could not make that kit: ${err.message}`); }
+      b.disabled = false; b.innerHTML = was;
+    }));
+  });
+}
+
 function grooves() {
   const p = app.project, st = app.settings;
   const t = curTrack().role === 'drums' ? curTrack() : p.tracks.find((x) => x.role === 'drums');
@@ -705,7 +744,7 @@ function track(t) {
     <h2>${trackMascot(t).replace('class="mascot ', 'style="width:34px;height:34px;vertical-align:middle;margin-right:6px" class="mascot ')}${esc(t.name)}</h2>
     <input type="text" id="k-name" maxlength="18" value="${esc(t.name)}" aria-label="Track name">
     <div class="wrap" style="margin-top:10px">
-      ${t.role === 'drums' ? '<button class="pill" data-act="grooves">Grooves</button>' : `<button class="pill" data-act="inst">${esc(instrumentById(t.inst).name)} ▾</button>`}
+      ${t.role === 'drums' ? '<button class="pill" data-act="grooves">Grooves</button><button class="pill" data-act="sounds">Sounds ▾</button>' : `<button class="pill" data-act="inst">${esc(instrumentById(t.inst).name)} ▾</button>`}
       <button class="pill" data-act="left">${icon('left')}Move</button>
       <button class="pill" data-act="right">Move${icon('right')}</button>
       <button class="pill" data-act="snap">Snap to grid</button>
@@ -727,6 +766,7 @@ function track(t) {
       if (act === 'inst') instrument(t);
       else if (act === 'duck') { t.duck = !t.duck ? 0.6 : t.duck < 1 ? 1 : 0; touch(); track(t); toast(t.duck ? 'Dips every time a kick lands' : 'Ducking off'); }
       else if (act === 'grooves') { selectTrack(t.id); grooves(); }
+      else if (act === 'sounds') { selectTrack(t.id); drumSounds(t); }
       else if (act === 'cozy' || act === 'pop') {
         const sec = p.sections[p.cur];
         if (act === 'cozy' && S.sectionIsEmpty(sec)) { toast('Make a loop first: Cozy plays it as its beat'); return; }
@@ -1043,4 +1083,4 @@ function midiSheet() {
   });
 }
 
-export const openSheets = { spice, space, copyBlock, sampler, project, tempo, key, instrument, chord, grooves, addTrack, track, addSection, section, master, exporter, midi: midiSheet };
+export const openSheets = { drumSounds, spice, space, copyBlock, sampler, project, tempo, key, instrument, chord, grooves, addTrack, track, addSection, section, master, exporter, midi: midiSheet };

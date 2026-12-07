@@ -129,6 +129,13 @@ export async function addSample(raw, sr, name, { exact = false } = {}) {
 
 export const getSample = (id) => cache.get(id) || null;
 
+// Store a sound made here (not recorded) under a fixed id, exactly as given.
+export async function putSample(id, name, data, sr, root = 60, pitched = false) {
+  await tx('readwrite', (st) => st.put({ id, name, sr, data, root, pitched, made: Date.now() }));
+  cache.set(id, { id, name, root, pitched, buffer: toBuffer(data, sr) });
+  return cache.get(id);
+}
+
 // Make sure these ids are decoded and ready (before playing or rendering).
 export async function ensureSamples(ids) {
   const need = [...new Set(ids)].filter((id) => id && !cache.has(id));
@@ -162,6 +169,7 @@ export function sampleIds(project) {
     if (!t.smp) continue;
     if (t.smp.key) ids.push(t.smp.key);
     for (const id of Object.values(t.smp.kit || {})) ids.push(id);
+    for (const id of Object.values(t.brought || {})) ids.push(id);    // a drum track's own sounds, while it plays a flavor
   }
   return [...new Set(ids)];
 }

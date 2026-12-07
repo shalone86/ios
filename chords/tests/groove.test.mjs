@@ -102,15 +102,25 @@ const drums = await page.evaluate(async () => {
   document.querySelector(`.pod[data-track="${t.id}"]`).click();
   await new Promise((ok) => setTimeout(ok, 200));
   const chip = () => document.querySelector('[data-tool="drumsound"]');
-  const label1 = chip().textContent; chip().click(); await new Promise((ok) => setTimeout(ok, 100));
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms)), pick = async (id) => { for (let k = 0; k < 40 && !document.querySelector(`[data-snd="${id}"]`); k++) await wait(50); document.querySelector(`[data-snd="${id}"]`).click(); for (let k = 0; k < 200 && document.querySelector(`[data-snd="${id}"]`).disabled; k++) await wait(50); };
+  const own = JSON.stringify(t.smp.kit);
+  const label1 = chip().textContent; chip().click(); await pick('boba');
   const swapped = t.inst, label2 = chip().textContent, same = before === JSON.stringify(b.project.sections.map((s) => s.ev[t.id]));
-  chip().click();
-  return { role: t.role, kit, peak, label1, label2, swapped, back: t.inst, same };
+  // a Pop Pads flavor: its drums on the matching bubbles
+  await pick('cherry');
+  const flavor = { label: chip().textContent, inst: t.inst, boom: X.getSample(t.smp.kit[0]) && X.getSample(t.smp.kit[0]).name, crack: X.getSample(t.smp.kit[2]) && X.getSample(t.smp.kit[2]).name, tick: X.getSample(t.smp.kit[5]) && X.getSample(t.smp.kit[5]).name, ids: X.sampleIds(b.project).length };
+  await pick('brought');
+  const restored = JSON.stringify(t.smp.kit) === own && !t.flavor;
+  document.getElementById('scrim').click();
+  return { role: t.role, kit, peak, label1, label2, swapped, back: t.inst, same, flavor, restored };
 });
 check(drums.role === 'drums' && drums.kit.Boom && drums.kit.Crack && drums.kit.Tick && drums.peak > 0.85,
   `the groove is a Boba drum track, each sound on its Boba drum (${Object.entries(drums.kit).map(([k, v]) => `${k}=${v}`).join(', ')}), at full level (peak ${drums.peak.toFixed(2)})`);
-check(drums.label1 === 'Sounds: brought in' && drums.swapped === 'drums' && drums.label2 === 'Sounds: Boba kit' && drums.same && drums.back === 'sampler',
-  'one tap swaps it to Boba\'s own kit, same pattern, and back');
+check(drums.label1 === 'Sounds: brought in ▾' && drums.swapped === 'drums' && drums.label2 === 'Sounds: Boba kit ▾' && drums.same,
+  'Sounds swaps it to Boba\'s own kit, same pattern');
+check(drums.flavor.label === 'Sounds: Cherry ▾' && drums.flavor.inst === 'sampler' && /Cherry/.test(drums.flavor.boom) && /Cherry/.test(drums.flavor.crack) && /Cherry/.test(drums.flavor.tick),
+  `or to a Pop Pads flavor, each drum on its Boba bubble (${drums.flavor.boom}, ${drums.flavor.crack}, ${drums.flavor.tick})`);
+check(drums.restored && drums.back === 'sampler', 'and back to the sounds it came with');
 check(/Cozy Chords:keys/.test(boba) && /Cozy Bass \(Lime groove\):keys/.test(boba) && /Lime groove:3/.test(boba), `and on to Boba: ${boba}`);
 
 // removing it from the Beat menu

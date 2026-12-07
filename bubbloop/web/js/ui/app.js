@@ -11,7 +11,7 @@ import { MidiController } from '../midi.js';
 import { haptic, keepAwake, onBack, onPause, exitApp, goOffline, isNative } from '../platform.js';
 import { mountIcons, icon, FACE, mascot, ROLE_COLOR, ROLE_COLOR_LO, FX_ART } from './art.js';
 import { Particles } from './particles.js';
-import { openSheets, closeSheet, sheetIsOpen, startBacking } from './sheets.js';
+import { openSheets, closeSheet, sheetIsOpen, startBacking, soundsName } from './sheets.js';
 import { tips, unlockAudio } from '../tips.js';
 import { takeBack } from './sister.js';
 
@@ -224,7 +224,7 @@ function drawTools() {
     if (t.role === 'drums') {
       html += chip('grooves', 'Grooves ▾');
       // drums brought from Cozy Chords or Pop Pads: their own sounds, or Boba's kit, one tap apart
-      if (t.smp && t.smp.mode === 'kit' && Object.keys(t.smp.kit || {}).length) html += chip('drumsound', t.inst === 'sampler' ? 'Sounds: brought in' : 'Sounds: Boba kit', t.inst === 'sampler');
+      if (t.flavor || (t.smp && t.smp.mode === 'kit' && Object.keys(t.smp.kit || {}).length)) html += chip('drumsound', `Sounds: ${esc(soundsName(t))} ▾`, t.inst === 'sampler');
     }
     else {
       html += chip('inst', esc(instrumentById(t.inst).name) + ' ▾');
@@ -1080,12 +1080,7 @@ function bind() {
     else if (tool === 'inst') openSheets.instrument(t);
     else if (tool === 'sampler') openSheets.sampler(t);
     else if (tool === 'grooves') openSheets.grooves();
-    else if (tool === 'drumsound') {
-      t.inst = t.inst === 'sampler' ? 'drums' : 'sampler';
-      engine.syncTrack(t); touch(); renderTools(); renderGrid();
-      toast(t.inst === 'sampler' ? 'The sounds it came with (empty bubbles: Boba drums)' : "Boba's drum kit, same pattern");
-      if (engine.ready && !engine.playing) [0, 5, 2, 5].forEach((pad, i) => engine.g.playCell(t, Math.floor(pad / 5), pad % 5, undefined, 0.9, engine.now + 0.03 + i * 0.14, 0.1));
-    }
+    else if (tool === 'drumsound') openSheets.drumSounds(t);
     else if (tool === 'chord') openSheets.chord();
     else if (tool === 'oct-' || tool === 'oct+') {
       t.oct = Math.max(-2, Math.min(2, t.oct + (tool === 'oct+' ? 1 : -1)));
