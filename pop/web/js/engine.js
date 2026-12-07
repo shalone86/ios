@@ -334,6 +334,7 @@ export class PopEngine {
       return;
     }
     if (n === 0 && this.onCount) later(() => this.onCount(0));
+    if (this.playing && this.backing && n % (this.backing.bars * STEPS) === 0) this.playBacking(t);
     if (this.playing && this.song.metro && s % 4 === 0) this.graph.click(t, s === 0);
     if (this.playing) {
       const pi = this.patternForBar(bar), pat = this.song.patterns[pi];
@@ -415,7 +416,18 @@ export class PopEngine {
     if (this.ctx.state !== 'running') this.ctx.resume();
     this.playing = true; this.ensureClock(true, countIn);
   }
-  stop() { this.playing = false; this.rec = false; }
+  stop() {
+    this.playing = false; this.rec = false;
+    if (this.backing) { const t = this.ctx.currentTime; for (const x of this.backing.playing) { x.g.gain.setTargetAtTime(0, t, 0.02); try { x.src.stop(t + 0.1); } catch (e) { /* done */ } } this.backing.playing = []; }
+  }
+  // a loop from Boba Beats under the patterns (b: { buf, bars }), from its top every `bars` bars
+  setBacking(b) { this.backing = b ? { ...b, playing: [] } : null; }
+  playBacking(t) {
+    const B = this.backing, src = this.ctx.createBufferSource(), g = this.ctx.createGain();
+    src.buffer = B.buf; g.gain.value = 0.7;
+    src.connect(g).connect(this.ctx.destination); src.start(t);
+    B.playing = B.playing.filter((x) => x.end > this.ctx.currentTime); B.playing.push({ src, g, end: t + B.buf.duration });
+  }
 }
 
 // ---------- offline: the chain (or a pattern) as audio ----------

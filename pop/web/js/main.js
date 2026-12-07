@@ -7,7 +7,7 @@ import { KITS, KIT_ORDER } from './kits.js';
 import { offer, install, goOffline } from './install.js';
 import { tapAlong } from './tapalong.js';
 import { tips, unlockAudio } from './tips.js';
-import { loopWav, stemsZip, patternMidi, deliver, baseName, bobaSong, handOff, cozyGroove } from './export.js';
+import { loopWav, stemsZip, patternMidi, deliver, baseName, bobaSong, handOff, cozyGroove, popBack } from './export.js';
 
 // the other bubble apps (in the Android app these open in the browser)
 const APPS = [['Boba Beats', 'https://shalonely.com/boba/', '🧋', 'make whole songs out of bubbles'], ['Deep Drift', 'https://shalonely.com/drift/', '🪼', 'a sleepy sea that sings you to sleep'], ['Cozy Chords', 'https://shalonely.com/chords/', '🎐', 'tap a chord, strum the strings']];
@@ -179,7 +179,7 @@ function fit() {
 addEventListener('resize', fit);
 if (window.visualViewport) visualViewport.addEventListener('resize', fit);
 if (document.fonts) document.fonts.ready.then(fit);
-const toast = (msg) => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2000); };
+const toast = (msg, ms = 2000) => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), ms); };
 
 // ---------- fizz in the background ----------
 const fz = $('fizz'), fg = fz.getContext('2d');
@@ -204,6 +204,7 @@ async function start() {
   eng = await PopEngine.create();
   try { eng.tapDelay = +localStorage.getItem('poppads.tapDelay') || 0; } catch (e) { /* private mode */ }
   eng.setSong(song);
+  if (backing) eng.setBacking(backing);
   await eng.setKit(song.kit);
   eng.onHit = (i) => {
     burst = Math.min(1, burst + 0.15);
@@ -498,7 +499,7 @@ $('kit').onclick = () => openSheet(`<h3>Flavors</h3>${KIT_ORDER.map((id) => {
 });
 
 let taps = [];
-$('bpm').onclick = () => openSheet(`<h3>Tempo</h3>
+$('bpm').onclick = () => bobaTrip() ? toast(`Boba's loop keeps its own tempo: ${song.bpm} bpm`) : openSheet(`<h3>Tempo</h3>
   <div class="tempo"><button data-d="-1">−</button><span id="t-val">${song.bpm}</span><button data-d="1">+</button></div>
   <input type="range" id="t-slide" min="60" max="180" value="${song.bpm}">
   <div class="row" style="justify-content:center;margin-top:10px"><button class="chip" id="t-tap">tap the beat</button></div>`, (s) => {
@@ -515,7 +516,10 @@ let loops = 2, justOne = false;
 // what the saves below are made of: the whole chain, or (picked here, so the
 // chain is kept) only the pattern you are on
 const saving = () => (justOne && song.chain.length > 1 ? { ...song, chain: [song.cur] } : song);
-$('menu').onclick = () => openSheet(`<h3>Save the beat</h3>
+$('menu').onclick = () => openSheet(`${bobaTrip() ? `<h3>Boba Beats</h3>
+  <button class="big" data-back="1">↩<span>Back to Boba<small>this beat goes into ${esc(bobaTrip().name)}, loop ${bobaTrip().label}, as a new drum track</small></span></button>
+  <button class="big" data-unboba="1">✕<span>Stop playing Boba's loop<small>and stay here</small></span></button>` : ''}
+  <h3>Save the beat</h3>
   ${song.chain.length > 1
     ? `<div class="row" style="margin:0 0 6px"><button class="chip small ${justOne ? '' : 'on'}" data-what="chain">the whole chain: ${song.chain.map((c) => c + 1).join(' → ')}</button><button class="chip small ${justOne ? 'on' : ''}" data-what="one">pattern ${song.cur + 1} only</button></div>
       <p style="margin:0 0 6px;color:var(--dim);font-size:13px">Every save below uses this: the whole chain for a song, or just the pattern you're on.</p>`
@@ -555,6 +559,8 @@ $('menu').onclick = () => openSheet(`<h3>Save the beat</h3>
     });
     return;
   }
+  if (e.target.closest('[data-back]')) { closeSheet(); backToBoba(); return; }
+  if (e.target.closest('[data-unboba]')) { endTrip(); closeSheet(); toast('Boba\'s loop is gone: just your beat now'); return; }
   if (e.target.closest('[data-boba]')) {
     const st = s.querySelector('#s-status');
     const what = saving(), bars = what.chain.length > 1 ? what.chain : [what.cur];
@@ -604,6 +610,75 @@ $('menu').onclick = () => openSheet(`<h3>Save the beat</h3>
   } catch (err) { st.textContent = `Could not save: ${err.message}`; }
 });
 
+// ---------- a loop from Boba Beats, and back ----------
+// Boba (a drum track's menu → Make the beat in Pop Pads) sends its loop,
+// without that drum track, as audio, and opens this page with ?from=boba.
+// It plays under the patterns at Boba's tempo, from a fresh start (↶ brings
+// the old beats back); "↩ Boba" sends the beat into that song and loop.
+// The loop waits in the shared IndexedDB until then, so a reload keeps it.
+const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const bobaTrip = () => { try { return JSON.parse(localStorage.getItem('poppads.boba')); } catch (e) { return null; } };
+function handoffStore(fn) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('bubble-handoff', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('songs');
+      req.onerror = () => resolve(null);
+      req.onsuccess = () => { const st = req.result.transaction('songs', 'readwrite').objectStore('songs'); fn(st, resolve); };
+    } catch (e) { resolve(null); }
+  });
+}
+const loopFile = () => handoffStore((st, done) => { const g = st.get('boba-to-pop'); g.onsuccess = () => done(g.result && g.result.file); g.onerror = () => done(null); });
+let backing = null;     // { buf, bars }
+function toBuffer(f) {
+  const n = Math.round(f.bars * 4 * 60 / f.bpm * f.sr), buf = new AudioBuffer({ length: n, sampleRate: f.sr, numberOfChannels: 2 });
+  [f.L, f.R].forEach((pcm, c) => { const d = new Float32Array(n); for (let i = 0; i < Math.min(n, pcm.length); i++) d[i] = pcm[i] / 32768; buf.copyToChannel(d, c); });
+  return { buf, bars: f.bars };
+}
+async function loopFromBoba() {
+  const fresh = new URLSearchParams(location.search).get('from') === 'boba';
+  if (fresh) try { history.replaceState(null, '', location.pathname); } catch (e) { /* fine */ }
+  if (!fresh && !bobaTrip()) return null;
+  const f = await loopFile();
+  if (!f) { if (!fresh) localStorage.removeItem('poppads.boba'); return null; }
+  backing = toBuffer(f);
+  if (eng) eng.setBacking(backing);
+  if (fresh) {
+    localStorage.setItem('poppads.boba', JSON.stringify({ song: f.song, sec: f.sec, track: f.track, key: f.key, steps: f.steps, name: f.songName, label: f.label }));
+    // a fresh start at Boba's tempo (one tap of ↶ brings the old beats back)
+    const blank = newSong();
+    Object.assign(song, { patterns: blank.patterns, motion: blank.motion, chain: [0], cur: 0, tweaks: {}, fx: blank.fx, swing: 0, bpm: f.bpm });
+    lockStep = null; chainEdit = false;
+    if (eng) { eng.updateFx(); eng.bars.clear(); }
+    save();
+  }
+  return { f, fresh };
+}
+function drawTrip() {
+  let b = $('toboba');
+  if (!bobaTrip()) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('button'); b.id = 'toboba'; b.className = 'chip on'; b.innerHTML = '↩ 🧋<span class="wide"> Boba</span>'; b.setAttribute('aria-label', 'Back to Boba Beats with this beat'); $('metro').before(b); b.onclick = backToBoba; }
+}
+function endTrip() {
+  localStorage.removeItem('poppads.boba');
+  handoffStore((st, done) => { st.delete('boba-to-pop'); done(); });
+  backing = null; if (eng) { if (eng.playing) $('play').click(); eng.setBacking(null); }
+  drawTrip();
+}
+async function backToBoba() {
+  const trip = bobaTrip(); if (!trip) return;
+  const bars = song.chain.length > 1 ? song.chain : [song.cur];
+  if (!bars.some((b) => song.patterns[b].some(Boolean))) { toast('make a beat first: tap the pads while it plays'); return; }
+  const btn = $('toboba'); if (btn) { btn.disabled = true; btn.textContent = 'Packing…'; }
+  try {
+    if (eng && eng.playing) $('play').click();
+    await handOff(await popBack(song, trip), 'pop-back');
+    localStorage.removeItem('poppads.boba');
+    await handoffStore((st, done) => { st.delete('boba-to-pop'); done(); });
+    location.href = new URL('../boba/?from=pop-back', location.href).href;
+  } catch (err) { toast(`could not send it: ${err.message}`); if (btn) { btn.disabled = false; btn.innerHTML = '↩ 🧋<span class="wide"> Boba</span>'; } }
+}
+
 // ---------- start fresh ----------
 // Every pattern, chain, knob move and drum setting goes; the flavor and the
 // tempo stay. One tap of ↶ brings it all back.
@@ -647,4 +722,5 @@ window.popPadsPause = () => { if (eng && eng.playing) $('play').click(); };
 window.popPadsBack = () => { if (!$('tour').hidden) { closeTour(); return true; } if (!$('sheet').hidden) { closeSheet(); return true; } return false; };
 drawAll();
 tip.glow('.pad[data-pad="0"]', '.pad');   // the kick, until someone taps a pad
+loopFromBoba().then((r) => { drawTrip(); if (r) { drawAll(); if (r.fresh) toast(`Boba's loop plays under your beat (${song.bpm} bpm): ▶, make a beat, then ↩ Boba`, 4500); } }).catch(() => {});
 window.popPads = { get eng() { return eng; }, get song() { return song; }, start };

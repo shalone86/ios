@@ -716,6 +716,9 @@ function track(t) {
     ${(t.role === 'pads' || t.role === 'melody') && !isNative ? `<h3 style="margin-top:16px">With a sister app</h3>
     <div class="wrap"><button class="pill" data-act="cozy">Add chords in Cozy ↗</button></div>
     <p class="sub">Cozy Chords opens in this song's key and tempo, with this loop playing as its beat. Record a take, then ↩ Boba brings it back here as new tracks.</p>` : ''}
+    ${t.role === 'drums' && !isNative ? `<h3 style="margin-top:16px">With a sister app</h3>
+    <div class="wrap"><button class="pill" data-act="pop">Make the beat in Pop Pads ↗</button></div>
+    <p class="sub">Pop Pads opens at this song's tempo, with this loop playing without these drums. Make a beat, then ↩ Boba brings it back here as a new drum track (and these drums nap in this loop).</p>` : ''}
   `, (root) => {
     const name = root.querySelector('#k-name');
     name.addEventListener('input', () => { t.name = name.value.trim() || 'Track'; renderAll(); touch(); });
@@ -724,12 +727,14 @@ function track(t) {
       if (act === 'inst') instrument(t);
       else if (act === 'duck') { t.duck = !t.duck ? 0.6 : t.duck < 1 ? 1 : 0; touch(); track(t); toast(t.duck ? 'Dips every time a kick lands' : 'Ducking off'); }
       else if (act === 'grooves') { selectTrack(t.id); grooves(); }
-      else if (act === 'cozy') {
-        if (S.sectionIsEmpty(p.sections[p.cur])) { toast('Make a loop first: Cozy plays it as its beat'); return; }
+      else if (act === 'cozy' || act === 'pop') {
+        const sec = p.sections[p.cur];
+        if (act === 'cozy' && S.sectionIsEmpty(sec)) { toast('Make a loop first: Cozy plays it as its beat'); return; }
+        const was = b.textContent;
         b.disabled = true; b.textContent = 'Getting the loop ready…';
         if (app.engine.playing) app.engine.stop();
         S.saveProject(p);
-        import('./sister.js').then((m) => m.toCozy(p, t)).catch((e) => { b.disabled = false; b.textContent = 'Add chords in Cozy ↗'; toast(`Could not do that: ${e.message}`); });
+        import('./sister.js').then((m) => m.toSister(act === 'cozy' ? 'chords' : 'pop', p, t)).catch((e) => { b.disabled = false; b.textContent = was; toast(`Could not do that: ${e.message}`); });
       }
       else if (act === 'left' || act === 'right') { if (S.moveTrack(p, t.id, act === 'left' ? -1 : 1)) { renderAll(); touch(); } }
       else if (act === 'snap') { S.quantizeTrack(p, p.cur, t.id, p.quant || STEP); afterEdit(); closeSheet(); toast('Snapped to the grid'); }

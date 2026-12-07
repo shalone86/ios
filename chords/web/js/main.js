@@ -533,7 +533,7 @@ async function loopFromBoba() {
       const req = indexedDB.open('bubble-handoff', 1);
       req.onupgradeneeded = () => req.result.createObjectStore('songs');
       req.onerror = () => resolve(null);
-      req.onsuccess = () => { const st = req.result.transaction('songs', 'readwrite').objectStore('songs'), get = st.get('boba-loop'); get.onsuccess = () => { st.delete('boba-loop'); resolve(get.result && get.result.file); }; get.onerror = () => resolve(null); };
+      req.onsuccess = () => { const st = req.result.transaction('songs', 'readwrite').objectStore('songs'), get = st.get('boba-to-chords'); get.onsuccess = () => { st.delete('boba-to-chords'); resolve(get.result && get.result.file); }; get.onerror = () => resolve(null); };
     } catch (e) { resolve(null); }
   });
   if (!f) return null;

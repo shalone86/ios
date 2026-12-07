@@ -13,7 +13,7 @@ import { mountIcons, icon, FACE, mascot, ROLE_COLOR, ROLE_COLOR_LO, FX_ART } fro
 import { Particles } from './particles.js';
 import { openSheets, closeSheet, sheetIsOpen, startBacking } from './sheets.js';
 import { tips, unlockAudio } from '../tips.js';
-import { takeFromCozy } from './sister.js';
+import { takeBack } from './sister.js';
 
 const tip = tips('boba');
 
@@ -1216,7 +1216,7 @@ export function afterStructureChange(resync = true) {
 let backFromCozy = null;
 async function fromPopPads() {
   const from = new URLSearchParams(location.search).get('from');
-  if (!['pop', 'chords', 'chords-back'].includes(from)) return null;
+  if (!['pop', 'chords', 'chords-back', 'pop-back'].includes(from)) return null;
   try { history.replaceState(null, '', location.pathname); } catch (e) { /* fine */ }
   const file = await new Promise((resolve) => {
     try {
@@ -1231,9 +1231,9 @@ async function fromPopPads() {
     } catch (e) { resolve(null); }
   });
   if (!file) return null;
-  // a take coming back from Cozy Chords goes into the song it was made for
-  if (from === 'chords-back') {
-    const r = await takeFromCozy(file);
+  // a take (Cozy Chords) or a beat (Pop Pads) coming back goes into the song it was made for
+  if (from.endsWith('-back')) {
+    const r = await takeBack(file);
     if (r) { backFromCozy = r; return r.project; }
     toast('That song is not on this device any more', 3000);
     return null;
@@ -1279,7 +1279,10 @@ async function boot() {
   el.splash.classList.add('gone');
   unlockAudio(() => engine.ctx);
   tip.glow('#grid .cell.root .orb', '#grid .cell');
-  if (backFromCozy) toast(backFromCozy.added.length ? `Your Cozy take is in, in loop ${backFromCozy.label}: ${backFromCozy.added.map((t) => t.name).join(', ')}` : `Your Cozy take is in loop ${backFromCozy.label}`, 4500);
+  if (backFromCozy) {
+    const r = backFromCozy, what = r.from === 'pop' ? 'Pop beat' : 'Cozy take';
+    toast(`Your ${what} is in loop ${r.label}${r.added.length ? `: ${r.added.map((t) => t.name).join(', ')}` : ''}${r.muted ? ` (${r.muted.name} is asleep there)` : ''}`, 5000);
+  }
   else if (popped) toast('Your Pop Pads beat is in: the drums are the Pop Pads track', 4000);
   window.bubbloop = app;       // handy for tests and tinkering
   goOffline();

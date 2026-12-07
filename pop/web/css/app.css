@@ -43,6 +43,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 #bar { display: flex; align-items: center; gap: 10px; }
 .seg { flex: 1; min-width: 0; display: flex; background: var(--glass); border: 1px solid var(--line); border-radius: 20px; padding: 3px; }
 .seg button { flex: 1; height: 34px; border-radius: 17px; font-weight: 600; font-size: 15px; color: var(--dim); }
+#toboba { flex: none; padding: 0 12px; white-space: nowrap; }
+@media (max-width: 420px) { #toboba .wide { display: none; } #bar { gap: 8px; } }
 .seg button.on { background: var(--ink); color: var(--c0); }
 .round { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; background: var(--glass); border: 1px solid var(--line); font-size: 18px; }
 #play.on { background: var(--ink); color: var(--c0); }

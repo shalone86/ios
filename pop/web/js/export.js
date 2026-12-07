@@ -205,7 +205,7 @@ function octFor(ms, role, key) {
 }
 // a MIDI note as a bubble: row, column, and a sharp or flat (a) when it is off the scale
 export function bobaCell(m, role, key, mode, oct) {
-  const steps = B_STEPS[mode] || B_STEPS.major, floor = B_FLOOR[role];
+  const steps = Array.isArray(mode) ? mode : B_STEPS[mode] || B_STEPS.major, floor = B_FLOOR[role];
   const root = floor + ((key - floor) % 12 + 12) % 12 + 12 * oct;
   let best = null;
   for (let r = 0; r < B_ROWS; r++) for (let c = 0; c < B_COLS; c++) {
@@ -226,10 +226,12 @@ const middle = (ms) => [...ms].sort((a, b) => a - b)[ms.length >> 1];
 //   keyboard sampler of the Pop sound; a chord pad is split into its notes.
 //   So any of them can be switched to another Boba instrument and keep the
 //   right notes.
-export async function bobaSong(song) {
+//   grid: { key, steps } to place the notes on a Boba song's own grid, when
+//   the beat goes back into that song (else C minor, as every Pop kit is tuned)
+export async function bobaSong(song, grid = null) {
   const { padAt, tweakOf } = await import('./engine.js');
   const { TONAL } = await import('./kits.js');
-  const kit = KITS[song.kit], KEY = 0, MODE = 'minor';      // every Pop kit is tuned to C minor
+  const kit = KITS[song.kit], KEY = grid ? grid.key : 0, MODE = grid ? grid.steps : 'minor';
   const chain = song.chain.length > 1 ? song.chain.slice() : [song.cur];
   // one Boba section (loop) per pattern, in the order they first appear; the
   // chain becomes Boba's song, so any length comes across
@@ -345,6 +347,21 @@ export async function bobaSong(song) {
   };
 }
 const ROLE = { bass: 'bass', chord: 'pads', lead: 'melody' };
+
+// ---------- back into the Boba song a loop came from ----------
+// The drums (and any bass, chord or lead pads) as Boba tracks, with every
+// note in ticks from the top: one bar per pattern of the chain, in order.
+//   from: what Boba sent ({ song, sec, track, key, steps })
+export async function popBack(song, from) {
+  const b = await bobaSong(song, { key: from.key, steps: from.steps });
+  const tracks = b.tracks.filter((t) => t.inst === 'sampler'), ev = Object.fromEntries(tracks.map((t) => [t.id, []]));
+  const chain = song.chain.length > 1 ? song.chain : [song.cur], order = [...new Set(chain)];
+  chain.forEach((pi, bar) => {
+    const sec = b.sections[order.indexOf(pi)];
+    for (const t of tracks) for (const e of sec.ev[t.id] || []) ev[t.id].push({ ...e, t: e.t + bar * B_BAR });
+  });
+  return { v: 1, from: 'pop', song: from.song, sec: from.sec, track: from.track, bars: chain.length, tracks, ev, samples: b.samples };
+}
 
 // The website: Pop Pads and Boba Beats share this site's storage, so the song
 // waits in IndexedDB and Boba picks it up when it opens with ?from=pop.
