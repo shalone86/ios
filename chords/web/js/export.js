@@ -168,19 +168,23 @@ export async function bobaSong(take, grid = null) {
     const m = middle(hits.map((h) => h.m));
     lanes.push({ role, name, hits, oct: octFor(hits.map((h) => h.m), role, key), sound: { name, root: m, data: await oneShot((ctx, mix) => make(ctx, mix, m), 2.6) } });
   };
-  // the chords: every note of each chord, held as long as it was
-  // (an auto-style's chords are left out: their notes are the next track)
-  const held = P.chords.filter((c) => !c.q);
-  if (held.length) {
-    const v = held[0].v;
-    await keys('pads', 'Cozy Chords', held.flatMap((c) => c.notes.map((m) => ({ t: c.t, d: c.end - c.t, m, v: 0.8 }))),
-      (ctx, mix, m) => playChord(ctx, mix.voices, 0, v, [m]).release(1.6));
-  }
-  // the notes a play style made (arpeggios, strums) are the chords too; the strings swiped by hand are the melody
+  // the chords: one chord bubble each (its root, with Cozy's own chord shape),
+  // held as long as it was. An auto-style's chords come too, but muted: the
+  // notes the style made (arpeggios, strums) are the next track, and sound the same
   const styled = P.strings.filter((s) => s.a), byHand = P.strings.filter((s) => !s.a);
+  // (in a take with both, only the held chords: the styled ones are in the notes)
+  const allStyled = P.chords.every((c) => c.q), chords = allStyled ? P.chords : P.chords.filter((c) => !c.q);
+  if (chords.length) {
+    const v = chords[0].v;
+    await keys('pads', 'Cozy Chords', chords.map((c) => ({ t: c.t, d: c.end - c.t, m: c.notes[0], ch: c.ch.shape, v: 0.8 })),
+      (ctx, mix, m) => playChord(ctx, mix.voices, 0, v, [m]).release(1.6));
+    const lane = lanes[lanes.length - 1];
+    lane.chord = true; lane.muted = allStyled && styled.length > 0;
+  }
+  // the strings swiped by hand are the melody
   const string = (list) => (ctx, mix, m) => playString(ctx, mix.voices, 0, list[0].v, m);
   const asHits = (list) => list.map((x) => ({ t: x.t, d: x.len || 0.25, m: x.m, v: x.vel }));
-  await keys('pads', lanes.length ? 'Cozy Chord Notes' : 'Cozy Chords', asHits(styled), string(styled));
+  await keys('pads', 'Cozy Chord Notes', asHits(styled), string(styled));
   await keys('melody', 'Cozy Melody', asHits(byHand), string(byHand));
   const beat = beatOf(take.beat);
   await keys('bass', beat.groove ? `Cozy Bass (${beat.name})` : 'Cozy Bass', P.bass.map((x) => ({ t: x.t, d: x.len || 0.5, m: x.m, v: x.vel ?? 1 })),
@@ -211,7 +215,7 @@ export async function bobaSong(take, grid = null) {
   const samples = {};
   let k = 0;
   const tracks = lanes.map((l) => {
-    const t = { id: bid(), role: l.role, name: l.name, inst: 'sampler', vol: 0.9, pan: 0, oct: l.oct || 0, rev: 0, dly: 0, chord: 'off' };
+    const t = { id: bid(), role: l.role, name: l.name, inst: 'sampler', vol: 0.9, pan: 0, oct: l.oct || 0, rev: 0, dly: 0, chord: l.chord ? 'triad' : 'off' };
     if (l.sound) {
       const id = 's' + bid(); samples[id] = packed[k++];
       t.smp = { mode: 'keys', key: id, kit: {}, shift: 'classic' };    // bent like a keyboard sampler, as Cozy's own strings are
@@ -237,12 +241,12 @@ export async function bobaSong(take, grid = null) {
       for (const h of l.hits) {
         const t = ticks(h.t) - at; if (t < 0 || t >= len) continue;
         const { r, c, a } = cellOf(l, h);
-        ev[tracks[li].id].push({ t, d: Math.max(4, Math.min(len - t, ticks(h.d))), r, c, v: Math.min(1, 0.85 * (h.v || 1)), ...(a ? { a } : {}) });
+        ev[tracks[li].id].push({ t, d: Math.max(4, Math.min(len - t, ticks(h.d))), r, c, v: Math.min(1, 0.85 * (h.v || 1)), ...(a ? { a } : {}), ...(h.ch ? { ch: h.ch } : {}) });
       }
     });
     for (const list of Object.values(ev)) list.sort((a, b) => a.t - b.t);
     blocks.push({ sec: sections.length, rep: 1, off: {}, fx: [] });
-    sections.push({ bars, ev, fx: [], mute: {} });
+    sections.push({ bars, ev, fx: [], mute: Object.fromEntries(tracks.filter((t, i) => lanes[i].muted).map((t) => [t.id, true])) });
     at += len;
   }
   const now = Date.now();
@@ -285,5 +289,6 @@ export async function bobaTake(take, from) {
   }
   const keep = new Set(tracks.map((t) => t.smp && t.smp.key));
   const samples = Object.fromEntries(Object.entries(song.samples).filter(([id]) => keep.has(id)));
-  return { v: 1, from: 'chords', song: from.song, sec: from.sec, track: from.track, bars: take.bars, tracks, ev, samples };
+  const mute = tracks.filter((t) => song.sections[0] && song.sections[0].mute[t.id]).map((t) => t.id);
+  return { v: 1, from: 'chords', song: from.song, sec: from.sec, track: from.track, bars: take.bars, tracks, ev, samples, mute };
 }

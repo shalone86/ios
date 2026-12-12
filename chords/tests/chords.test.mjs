@@ -138,6 +138,15 @@ check(dubInfo.beat === 'cozy' && dubInfo.bpm === 150 && dubInfo.bars === 4 && du
 take = dubbed;
 await page.click('#play');   // stop the loop
 
+// the last dub comes off again, and only the dub: the take is as it was
+await page.click('#rec');
+const offered = await page.evaluate(() => [...document.querySelectorAll('#sheet [data-r]')].map((b) => b.dataset.r).join());
+await page.click('[data-r="undub"]');
+const undone = await page.evaluate(() => window.cozy.take);
+check(offered === 'dub,over,undub' && JSON.stringify(undone.ev) === JSON.stringify(take.ev.filter((e) => !e.l)) && (kinds(undone).s || 0) === kinds(take).s - 4,
+  `"Take off the last dub" takes off just the dub (${kinds(take).s} strings → ${kinds(undone).s || 0}), and the take is as before`);
+await page.evaluate((t) => { window.cozy.take = t; }, take);   // the dub back on, for the checks below
+
 // auto-styles: hold a mug and it plays the chord for you, in time
 const styles = await page.evaluate(async () => {
   const e = window.cozy.eng, out = {}, C = { root: 0, shape: 'maj', label: 'C' };
@@ -263,9 +272,9 @@ const split = await page.evaluate(async () => {
   const t = restyle(window.cozy.take, 'omni', 'up'), P = performance(t), b = await bobaSong(t);
   const hits = (tr) => b.sections.reduce((n, s) => n + s.ev[tr.id].length, 0);
   const midi = new TextDecoder('latin1').decode(takeMidi(t));
-  return { tracks: b.tracks.map((tr) => `${tr.name}(${tr.role}):${hits(tr)}`), arp: P.strings.filter((x) => x.a).length, hand: P.strings.filter((x) => !x.a).length, midi: midi.includes('Melody') };
+  return { tracks: b.tracks.map((tr) => `${tr.name}(${tr.role}):${hits(tr)}${b.sections[0].mute[tr.id] ? ' muted' : ''}`), chords: P.chords.length, arp: P.strings.filter((x) => x.a).length, hand: P.strings.filter((x) => !x.a).length, midi: midi.includes('Melody') };
 });
-check(split.arp > 0 && split.hand > 0 && split.tracks[0] === `Cozy Chords(pads):${split.arp}` && split.tracks[1] === `Cozy Melody(melody):${split.hand}` && split.midi,
+check(split.arp > 0 && split.hand > 0 && split.tracks[0] === `Cozy Chords(pads):${split.chords} muted` && split.tracks[1] === `Cozy Chord Notes(pads):${split.arp}` && split.tracks[2] === `Cozy Melody(melody):${split.hand}` && split.midi,
   `an arpeggio take splits for Boba (and MIDI): ${split.tracks.join(', ')}`);
 
 // Boba plays the same notes with any instrument: each one, worked out by Boba's own
@@ -280,19 +289,45 @@ const same = await page.evaluate(async () => {
     const shift = key; t.ev = t.ev.map((e) => e.k === 'c' ? { ...e, n: e.n.map((m) => m + shift) } : e.k === 's' ? { ...e, m: e.m + shift } : e);
     const P = performance(t), b = await bobaSong(t);
     const want = {
-      'Cozy Chords': [...P.chords.filter((c) => !c.q).flatMap((c) => c.notes), ...(P.chords.some((c) => !c.q) ? [] : P.strings.filter((x) => x.a).map((x) => x.m))],
+      'Cozy Chords': (P.chords.some((c) => !c.q) ? P.chords.filter((c) => !c.q) : P.chords).flatMap((c) => c.notes),
+      'Cozy Chord Notes': P.strings.filter((x) => x.a).map((x) => x.m),
       'Cozy Melody': P.strings.filter((x) => !x.a).map((x) => x.m),
     };
     for (const tr of b.tracks.filter((x) => want[x.name])) {
       tr.inst = 'piano';     // another instrument: the notes don't depend on it
-      const got = b.sections.flatMap((sec) => sec.ev[tr.id].map((e) => cellNotes(b, tr, e.r, e.c, 'off', e.a || 0)[0]));
+      // a chord is one bubble with Cozy's chord shape on it; a note, one bubble
+      const got = b.sections.flatMap((sec) => sec.ev[tr.id].flatMap((e) => cellNotes(b, tr, e.r, e.c, e.ch || 'off', e.a || 0)));
       const a = [...got].sort((x, y) => x - y).join(), w = [...want[tr.name]].sort((x, y) => x - y).join();
       out.push({ what: `${tr.name} ${key}/${mode}/${style}`, ok: a === w && tr.smp.mode === 'keys', n: got.length });
     }
   }
   return out;
 });
-check(same.length >= 6 && same.every((x) => x.ok), `Boba gets real notes, right with any instrument: ${same.map((x) => `${x.what} ${x.ok ? '✓' : '✗'}${x.n}`).join(', ')}`);
+check(same.length >= 8 && same.every((x) => x.ok), `Boba gets real notes, right with any instrument: ${same.map((x) => `${x.what} ${x.ok ? '✓' : '✗'}${x.n}`).join(', ')}`);
+
+// the first chord is the one you pressed: a chord tapped during the count-in
+// starts the take, in place of the one left on from before
+const first = await page.evaluate(async () => {
+  const { chordsOf } = await import('/chords/js/theory.js');
+  const e = window.cozy.eng, c = chordsOf(0, 'major'), was = e.style;
+  e.style = 'chord'; e.stop(); e.beat = 'none'; e.bpm = 120;
+  e.press(3, c[3]); e.release();                  // Am, left on from before
+  const start = e.record({ bars: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  e.press(1, c[1]); e.release();                  // F, during the clicks
+  while (e.ctx.currentTime < start + 0.6) await new Promise((r) => setTimeout(r, 50));
+  const t = e.stopRec(); e.stop(); e.style = was;
+  // and a chord a little late, within the first beat, also takes the place of the old one
+  e.press(3, c[3]); e.release();
+  const s2 = e.record({ bars: 1 });
+  while (e.ctx.currentTime < s2 + 0.2) await new Promise((r) => setTimeout(r, 20));
+  e.press(2, c[2]);
+  while (e.ctx.currentTime < s2 + 0.6) await new Promise((r) => setTimeout(r, 50));
+  const t2 = e.stopRec(); e.stop();
+  const cs = (x) => x.ev.filter((v) => v.k === 'c').map((v) => `${v.ch.label}@${v.t}`).join(' ');
+  return { a: cs(t), b: cs(t2) };
+});
+check(first.a === 'F@0' && /^G@0\.[12]/.test(first.b), `the first chord is the one you pressed: in the count-in (${first.a}), or a little late (${first.b})`);
 
 // the hand-over: Boba opens with the take as sampler tracks
 await Promise.all([page.waitForURL(/\/boba\//, { timeout: 30000 }), page.click('[data-boba]')]);
@@ -301,10 +336,12 @@ await page.waitForFunction(() => window.bubbloop); await page.evaluate(() => win
 await page.waitForTimeout(1200);
 const boba = await page.evaluate(() => {
   const p = window.bubbloop.project;
-  return { name: p.name, bpm: p.bpm, tracks: p.tracks.map((t) => `${t.name}(${t.role}):${t.smp ? Object.keys(t.smp.kit).length : '-'}`), bars: p.sections.map((s) => s.bars).join(), hits: p.tracks.map((t) => p.sections.reduce((n, s) => n + s.ev[t.id].length, 0)) };
+  const ct = p.tracks.find((t) => t.name === 'Cozy Chords'), cev = ct ? p.sections.flatMap((s) => s.ev[ct.id]) : [];
+  return { chords: ct ? `${ct.chord}:${cev.map((e) => e.ch).join(',')}` : '', name: p.name, bpm: p.bpm, tracks: p.tracks.map((t) => `${t.name}(${t.role}):${t.smp ? Object.keys(t.smp.kit).length : '-'}`), bars: p.sections.map((s) => s.bars).join(), hits: p.tracks.map((t) => p.sections.reduce((n, s) => n + s.ev[t.id].length, 0)) };
 });
 check(boba.name === 'Cozy Chords in C major' && boba.bpm === 150 && /^Cozy Chords\(pads\):0 Cozy Melody\(melody\):0 Cozy Bass\(bass\):0 Cozy Beat\(drums\):3$/.test(boba.tracks.join(' ')) && boba.bars === '4' && boba.hits[0] >= 2,
   `Send to Boba: ${boba.name}, ${boba.tracks.join(', ')}, one ${boba.bars}-bar loop (${boba.hits.join('/')} notes)`);
+check(/^triad:(maj|min)(,(maj|min))+$/.test(boba.chords), `in Boba the chords are chords: one chord bubble each, Cozy's own shape (${boba.chords})`);
 
 // fits the screen: small phone, big phone, laptop
 const fits = [];

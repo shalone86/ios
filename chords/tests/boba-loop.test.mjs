@@ -93,14 +93,14 @@ const back = await page.evaluate(async () => {
   const b = window.bubbloop, p = b.project, { cellNotes } = await import('/boba/js/theory.js'), { getSample } = await import('/boba/js/samples.js');
   const added = p.tracks.filter((t) => t.name.startsWith('Cozy'));
   const t = added[0], ev = t ? p.sections[0].ev[t.id] : [];
-  const at = (tick) => ev.filter((e) => e.t === tick).map((e) => cellNotes(p, t, e.r, e.c, e.ch, e.a || 0)[0]).sort((a, b) => a - b);
+  const at = (tick) => ev.filter((e) => e.t === tick).map((e) => cellNotes(p, t, e.r, e.c, e.ch, e.a || 0)).flat().sort((a, b) => a - b);
   return { id: p.id, cur: p.cur, bars: p.sections[0].bars, names: added.map((x) => x.name).join(), first: at(0), second: at(2 * 384), focus: b.trackId === (t && t.id), sound: !!(t && getSample(t.smp.key)),
     drumsRepeated: p.sections[0].ev[p.tracks[0].id].length, others: p.sections.slice(1).every((s) => (s.ev[t.id] || []).length === 0), url: location.search, kept: localStorage.getItem('cozy.boba') };
 });
 check(back.id === songId && back.cur === 0 && back.url === '', 'back in the same Boba song and loop');
 check(back.names === 'Cozy Chords' && back.focus && back.sound, `the take is a new track with its sound (${back.names})`);
 check(back.bars === 4 && back.drumsRepeated === before.ev * 2, `the loop grew to the take's 4 bars, repeating what was there (${back.drumsRepeated} drum notes, was ${before.ev})`);
-check(back.first.join() === sent.notes[0].join() && back.second.join() === sent.notes[1].join(), `the chords are real notes on Boba's grid: ${sent.labels.join(' then ')} (${back.first} / ${back.second})`);
+check(back.first.join() === sent.notes[0].join() && back.second.join() === sent.notes[1].join(), `the chords are real chords on Boba's grid, one bubble each: ${sent.labels.join(' then ')} (${back.first} / ${back.second})`);
 check(back.others && back.kept === 'null', 'only that loop gets them, and Cozy forgets the trip');
 check(errors.length === 0, 'no page errors ' + errors.join(' | '));
 await browser.close(); server.close();

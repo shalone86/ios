@@ -36,7 +36,11 @@ export const CHORDS = [
   { id: 'stack',  name: 'Stack',  hint: 'pentatonic cluster' },
 ];
 
-const FIXED = { maj7: [0, 4, 7, 11], min7: [0, 3, 7, 10], dom7: [0, 4, 7, 10] };
+const FIXED = { maj7: [0, 4, 7, 11], min7: [0, 3, 7, 10], dom7: [0, 4, 7, 10],
+  // Cozy Chords' shapes, so a chord played there plays the same here (not in the menu)
+  maj: [0, 4, 7], min: [0, 3, 7], sus2: [0, 2, 7], sus4: [0, 5, 7], add9: [0, 4, 7, 14],
+  six: [0, 4, 7, 9], min6: [0, 3, 7, 9], min9: [0, 3, 7, 10, 14], dim: [0, 3, 6], aug: [0, 4, 8] };
+const FIXED_NAME = { maj7: 'maj7', min7: 'm7', dom7: '7', maj: '', min: 'm', sus2: 'sus2', sus4: 'sus4', add9: 'add9', six: '6', min6: 'm6', min9: 'm9', dim: 'dim', aug: 'aug' };
 
 // Lowest note of the bottom row, per role. The root is placed at the first
 // pitch of the key at or above this MIDI note.
@@ -101,7 +105,7 @@ export function chordLabel(project, col, chord) {
   const rootPc = (project.key + sc.steps[col]) % 12;
   const name = KEY_NAMES[rootPc];
   if (chord === 'power') return name + '5';
-  if (FIXED[chord]) return name + { maj7: 'maj7', min7: 'm7', dom7: '7' }[chord];
+  if (FIXED[chord]) return name + FIXED_NAME[chord];
   if (chord === 'stack') return name + '△';
   const pi = sc.parent.indexOf(sc.steps[col]);
   const iv = (k) => {

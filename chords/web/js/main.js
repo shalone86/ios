@@ -2,7 +2,7 @@
 // beat with a bass that follows the chords, a take you can record, and
 // saves for sharing, for Logic, and for Boba Beats.
 
-import { Cozy, BEATS, GROOVES, STYLES, beatOf, retune, restyle, addGroove, addBacking } from './engine.js';
+import { Cozy, BEATS, GROOVES, STYLES, beatOf, retune, restyle, addGroove, addBacking, layers, undub } from './engine.js';
 import { VOICES, playString, playChord } from './sound.js';
 import { KEY_NAMES, SHAPE_ORDER, SHAPE_NAMES, chordsOf, chordNotes, stringNotes } from './theory.js';
 import { offer, install, goOffline } from './install.js';
@@ -229,9 +229,12 @@ $('rec').onclick = async () => {
   // a take is already there: add to it, or start again?
   openSheet(`<h3>You have a ${take.bars}-bar take</h3>
     <button class="big" data-r="dub">◎<span>Dub on top<small>it plays while you add to it: chords first, then strum on top</small></span></button>
-    <button class="big" data-r="over">●<span>Record over<small>a fresh ${S.bars}-bar take, replacing this one</small></span></button>`, (r) => r.onclick = (e) => {
+    <button class="big" data-r="over">●<span>Record over<small>a fresh ${S.bars}-bar take, replacing this one</small></span></button>
+    ${layers(take) ? `<button class="big" data-r="undub">↶<span>Take off the last dub<small>${layers(take) > 1 ? `${layers(take)} dubs so far: the newest comes off` : 'back to the take as it was before'}</small></span></button>` : ''}`, (r) => r.onclick = (e) => {
     const b = e.target.closest('[data-r]'); if (!b) return;
-    closeSheet(); record(b.dataset.r === 'dub');
+    closeSheet();
+    if (b.dataset.r === 'undub') { take = undub(take); takeChanged(); toast('last dub taken off'); return; }
+    record(b.dataset.r === 'dub');
   });
 };
 async function record(dubIt) {

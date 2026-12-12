@@ -376,8 +376,18 @@ export class Cozy {
     return start;
   }
   log(e, t) {
-    if (!(this.rec && t >= this.rec.start - 0.05 && t < this.rec.end)) return null;
-    const entry = { ...e, t: +Math.max(0, t - this.rec.start).toFixed(4) };
+    const r = this.rec;
+    if (!r || t >= r.end) return null;
+    if (t < r.start - 0.05) {
+      // a chord pressed during the count-in is the take's first chord: it
+      // takes the place of the one carried in (letting go or strumming early is left out)
+      if (e.k !== 'c') return null;
+      r.ev = r.ev.filter((x) => x.k !== 'c' || x.t > 0);
+      const entry = { ...e, t: 0, early: true };
+      r.ev.unshift(entry);
+      return entry;
+    }
+    const entry = { ...e, t: +Math.max(0, t - r.start).toFixed(4) };
     this.rec.ev.push(entry);
     return entry;
   }
@@ -387,8 +397,12 @@ export class Cozy {
     this.lastEnd = r.end;
     if (this.ctx.currentTime - r.start < 0.3 || !r.ev.some((e) => !e.carried)) return null;
     // the chord carried in from before is only kept if nothing new was played at once
-    if (r.ev.some((e) => e.k === 'c' && !e.carried && e.t < 0.25)) r.ev = r.ev.filter((e) => !e.carried);
-    if (r.dub) return { ...r.dub, ev: [...r.dub.ev, ...r.ev].sort((a, b) => a.t - b.t) };
+    // (a chord pressed in the first beat counts as on time)
+    const beat = 60 / this.bpm;
+    if (r.ev.some((e) => e.k === 'c' && !e.carried && e.t < beat)) r.ev = r.ev.filter((e) => !e.carried);
+    for (const e of r.ev) delete e.early;
+    // each dub is a layer (l: 1, 2, …), so the last one can be taken off again
+    if (r.dub) { const l = layers(r.dub) + 1; return { ...r.dub, ev: [...r.dub.ev, ...r.ev.map((e) => ({ ...e, l }))].sort((a, b) => a.t - b.t) }; }
     const bar = stepDur(this.bpm) * (beatOf(this.beat).steps || 16);
     return { v: 1, bpm: this.bpm, beat: this.beat, dur: +(r.bars * bar).toFixed(4), bars: r.bars, ev: r.ev };
   }
@@ -453,6 +467,14 @@ export async function renderTake(take, { sr = 44100, tail = 3, only = null } = {
     ctx.suspend(at).then(() => { add(at + 1); ctx.resume(); });
   }
   return { buffer: await ctx.startRendering(), seconds: take.dur };
+}
+
+// ---------- dubs: layers on top of a take ----------
+// how many dubs a take has, and the take without its last one
+export function layers(take) { return take ? take.ev.reduce((n, e) => Math.max(n, e.l || 0), 0) : 0; }
+export function undub(take) {
+  const l = layers(take);
+  return l ? { ...take, ev: take.ev.filter((e) => (e.l || 0) !== l) } : take;
 }
 
 // ---------- a take in a new key (or scale, or with changed chords) ----------
@@ -520,7 +542,7 @@ export function restyle(take, voice, style) {
       for (let t = from; t < to - 0.001; k++) {
         const pos = ((Math.round(t / (sd * fine)) % steps) + steps) % steps;
         for (const [dt, m, vel, len] of autoStep(style, e.ch, k, pos, prev)) {
-          if (t + dt < take.dur) out.push({ t: +(t + dt).toFixed(4), k: 's', m, vel, v: voice, a: 1, ...(len ? { len } : {}) });
+          if (t + dt < take.dur) out.push({ t: +(t + dt).toFixed(4), k: 's', m, vel, v: voice, a: 1, ...(len ? { len } : {}), ...(e.l ? { l: e.l } : {}) });
           prev = m;
         }
         t = Math.max(t + 0.001, Math.ceil((t + 0.0005) / sd) * sd);

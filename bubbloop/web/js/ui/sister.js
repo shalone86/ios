@@ -75,6 +75,7 @@ export async function takeBack(f) {
       for (const s of p.sections) s.ev[into.id] = [];
       added.push(into);
     } else into = p.tracks.find((x) => x.id === f.track) || p.tracks[p.tracks.length - 1];
+    if ((f.mute || []).includes(t.id) && added.includes(into)) sec.mute = { ...(sec.mute || {}), [into.id]: true };
     const list = sec.ev[into.id] || (sec.ev[into.id] = []);
     for (let off = 0; off < len; off += span) for (const e of f.ev[t.id] || []) if (e.t + off < len) S.insertSorted(list, { ...e, t: e.t + off, d: Math.min(e.d, len - e.t - off) });
   }
