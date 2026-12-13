@@ -863,7 +863,6 @@ function frame() {
         const cell = cellEl(v.r, v.c);
         if (cell) light(cell, v.d);
       }
-      if (app.watch && app.follow) heard(v.track);
       const pod = el.tracks.querySelector(`[data-track="${v.track}"]`);
       if (pod && !pod.classList.contains('hit')) {
         pod.classList.add('hit');
@@ -872,7 +871,7 @@ function frame() {
     } else if (v.kind === 'count') {
       el.count.innerHTML = `<span>${v.n}</span>`;
     } else if (v.kind === 'step') {
-      if (app.watch && app.follow && v.step % 16 === 0) followAction();
+      if (app.watch && app.follow && v.step % 16 === 0) followAction(v);
       if (v.step === 0) {
         el.count.innerHTML = '';
         if (v.seg.block !== app.nowBlock) {
@@ -892,29 +891,55 @@ function frame() {
   drawMap(engine.position());
 }
 
-// Follow the action: while watching the song, the bubbles show whichever track
-// is busiest. Each note counts (the drums and bass a little less, as they are
-// busy all the time), the count fades by half every bar, and the view only
-// moves at the top of a bar, to a track clearly busier, after two bars at least.
-const WEIGHT = { drums: 0.4, bass: 0.7, pads: 1, melody: 1.3 };
-const busy = new Map();
-let barsHere = 0;
-function heard(id) {
-  const t = app.project.tracks.find((x) => x.id === id);
-  if (!t || (engine.solo.size && !engine.solo.has(id))) return;
-  busy.set(id, (busy.get(id) || 0) + (WEIGHT[t.role] ?? 1));
+// Follow the action: while watching the song, the bubbles tour the tracks
+// that are playing, a few bars on each (about 8 seconds: 2 bars when slow, 4
+// when fast), in a random order that visits each before any comes round again.
+// When a new block brings news (a track coming in, or playing a different
+// loop than before), the bubbles jump to it straight away: the melody first,
+// then pads, bass, drums.
+const NEWS_FIRST = { melody: 0, pads: 1, bass: 2, drums: 3 };
+let tourBars = 0, tourBlock = null, toured = new Set();
+function resetTour() { tourBars = 0; tourBlock = null; toured = new Set(); }
+// the tracks playing in a song block (not resting, with notes, not left out by solo)
+function playingIn(i) {
+  const p = app.project, b = p.song[i];
+  if (!b) return [];
+  const sec = p.sections[b.sec];
+  return p.tracks.filter((t) => (sec.ev[t.id] || []).length && !(b.off && b.off[t.id]) && !(engine.solo.size && !engine.solo.has(t.id)));
 }
-function followAction() {
-  barsHere++;
-  let best = null, top = 0;
-  for (const [id, n] of busy) if (n > top) { best = id; top = n; }
-  const here = busy.get(app.trackId) || 0;
-  if (best && best !== app.trackId && barsHere >= 2 && top > Math.max(1, here * 1.5)) { selectTrack(best); barsHere = 0; }
-  for (const [id, n] of busy) busy.set(id, n / 2);
+function watchTrack(id) {
+  if (id === app.trackId) return;
+  toured.add(id); tourBars = 0;
+  selectTrack(id);
+  if (el.grid.animate) el.grid.animate([{ opacity: 0.35, transform: 'scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'ease-out' });
+}
+function followAction(v) {
+  const p = app.project, block = v.seg ? v.seg.block : -1;
+  const now = playingIn(block);
+  if (!now.length) return;
+  // a new block: anything new in it?
+  if (v.step === 0 && block !== tourBlock) {
+    const before = tourBlock == null ? null : p.song[tourBlock], was = before ? playingIn(tourBlock) : null;
+    tourBlock = block;
+    if (was) {
+      const loopOf = (b, t) => JSON.stringify(p.sections[b.sec].ev[t.id] || []);
+      const news = now.filter((t) => !was.includes(t) || loopOf(before, t) !== loopOf(p.song[block], t))
+        .sort((a, b) => (NEWS_FIRST[a.role] ?? 9) - (NEWS_FIRST[b.role] ?? 9));
+      if (news.length && news[0].id !== app.trackId) { watchTrack(news[0].id); return; }
+    }
+  }
+  tourBars++;
+  const stay = Math.max(2, Math.min(4, Math.round(8 / (240 / p.bpm))));
+  if (tourBars < stay && now.some((t) => t.id === app.trackId)) return;
+  // the next stop: one not visited yet this round, at random
+  let left = now.filter((t) => t.id !== app.trackId && !toured.has(t.id));
+  if (!left.length) { toured = new Set([app.trackId]); left = now.filter((t) => t.id !== app.trackId); }
+  if (left.length) watchTrack(left[Math.floor(Math.random() * left.length)].id);
+  else tourBars = 0;
 }
 export function setWatch(on) {
   app.watch = on && app.view === 'song';
-  busy.clear(); barsHere = 0;
+  resetTour();
   el.grid.hidden = !gridShown();
   el.song.hidden = !(app.view === 'song' && !app.watch);
   for (const pid of [...pointers.keys()]) releasePointer(pid);
@@ -1145,10 +1170,10 @@ function bind() {
     else if (tool === 'watch') setWatch(true);
     else if (tool === 'watch-off') setWatch(false);
     else if (tool === 'follow') {
-      app.follow = !app.follow; busy.clear(); barsHere = 0;
+      app.follow = !app.follow; resetTour();
       try { localStorage.setItem('bubbloop.follow', app.follow ? '1' : '0'); } catch (e) { /* private mode */ }
       renderTools();
-      if (app.follow) toast('The bubbles move to whichever track is busiest');
+      if (app.follow) toast('The bubbles tour the tracks, and jump to anything new');
     }
     else if (tool.startsWith('blk-')) blockTool(tool);
   });

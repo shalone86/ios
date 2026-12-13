@@ -280,8 +280,14 @@ check(await state(() => !document.getElementById('grid').hidden && document.getE
   if (quiet) {
     await click(`.pod[data-track="${quiet}"]`);
     await page.waitForFunction((q) => window.bubbloop.trackId !== q, quiet, { timeout: 15000 }).catch(() => {});
-    check(await state((q) => window.bubbloop.trackId !== q, quiet), 'Follow the action moves the bubbles to a track that is playing');
+    check(await state((q) => window.bubbloop.trackId !== q, quiet), 'Follow the action tours the tracks that are playing');
   } else check(await state(() => window.bubbloop.follow), 'Follow the action turns on');
+  // it keeps touring: more than one track gets a turn
+  await click('#btn-play'); await state(() => { window.bubbloop.engine.songFrom = 0; }); await click('#btn-play');
+  await state(() => { window.__seen = new Set([window.bubbloop.trackId]); window.__tour = setInterval(() => window.__seen.add(window.bubbloop.trackId), 200); });
+  await page.waitForFunction(() => window.__seen.size >= 3, null, { timeout: 16000 }).catch(() => {});
+  const seen = await state(() => { clearInterval(window.__tour); return window.__seen.size; });
+  check(seen >= 3, `the tour moves on every few bars (${seen} tracks watched)`);
   await shot('7b-watch');
   await click('#btn-play');
   await click('[data-tool="follow"]');
