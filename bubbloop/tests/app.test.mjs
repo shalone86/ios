@@ -263,6 +263,32 @@ await click('#btn-play');
 await state(() => { const b = window.bubbloop; b.project.song.length = 2; b.engine.songFrom = 0; b.songSel = 0; });
 await click('.tab[data-view="mix"]'); await click('.tab[data-view="song"]');
 
+// Watch: the song plays on the bubbles, and Follow the action moves to the busiest track
+await click('[data-tool="watch"]');
+check(await state(() => !document.getElementById('grid').hidden && document.getElementById('songview').hidden && window.bubbloop.engine.mode === 'song'), 'Watch shows the bubbles in song mode');
+{
+  const busiest = await state(() => { const p = window.bubbloop.project, n = (t) => p.sections.reduce((a, s) => a + (s.ev[t.id] || []).length, 0); return [...p.tracks].filter((t) => !p.song[0].off[t.id]).sort((a, b) => n(b) - n(a))[0].id; });
+  await state((id) => { window.bubbloop.trackId = id; }, busiest);
+  await click(`.pod[data-track="${busiest}"]`);
+  await state(() => { window.__lit = 0; new MutationObserver((ms) => { for (const m of ms) if (m.target.classList.contains('lit')) window.__lit++; }).observe(document.getElementById('grid'), { subtree: true, attributes: true, attributeFilter: ['class'] }); });
+  await click('#btn-play');
+  await page.waitForFunction(() => window.__lit > 2, null, { timeout: 8000 }).catch(() => {});
+  check(await state(() => window.__lit) > 2, `the bubbles light up as the song plays (${await state(() => window.__lit)} flashes)`);
+  // an empty track to start from: Follow moves off it to one that is playing
+  const quiet = await state(() => { const p = window.bubbloop.project; return (p.tracks.find((t) => !p.sections.some((s) => (s.ev[t.id] || []).length)) || {}).id; });
+  await click('[data-tool="follow"]');
+  if (quiet) {
+    await click(`.pod[data-track="${quiet}"]`);
+    await page.waitForFunction((q) => window.bubbloop.trackId !== q, quiet, { timeout: 15000 }).catch(() => {});
+    check(await state((q) => window.bubbloop.trackId !== q, quiet), 'Follow the action moves the bubbles to a track that is playing');
+  } else check(await state(() => window.bubbloop.follow), 'Follow the action turns on');
+  await shot('7b-watch');
+  await click('#btn-play');
+  await click('[data-tool="follow"]');
+}
+await click('[data-tool="watch-off"]');
+check(await state(() => document.getElementById('grid').hidden && !document.getElementById('songview').hidden), 'back to the song table');
+
 fs.writeFileSync(path.join(OUT, 'app-project.json'), await state(() => JSON.stringify(window.bubbloop.project, (k, v) => (k[0] === '_' ? undefined : v))));
 
 console.log('Export');

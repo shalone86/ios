@@ -39,7 +39,11 @@ export const app = {
   songSel: -1,
   fxTrack: false,           // FX pads act on the current track rather than the whole mix
   nowBlock: -1,
+  watch: false,             // song mode, watching the bubbles instead of the song table
+  follow: (() => { try { return localStorage.getItem('bubbloop.follow') === '1'; } catch (e) { return false; } })(),
 };
+// the bubbles are on screen: the Play tab, or watching the song
+const gridShown = () => app.view === 'play' || (app.view === 'song' && app.watch);
 const engine = app.engine;
 const particles = new Particles($('particles'));
 
@@ -70,7 +74,7 @@ const midi = new MidiController({
       if (!engine.ready) { toast('Click anywhere once to unlock audio', 1600); return 0; }
     }
     const id = engine.noteOn(track, r, c, vel, { acc });
-    if (id && app.view === 'play' && track.id === curTrack().id) {
+    if (id && gridShown() && track.id === curTrack().id) {
       const cell = cellEl(r, c);
       if (cell) {
         cell.classList.add('on');
@@ -250,8 +254,13 @@ function drawTools() {
     if (n) html += chip('clearfx', `Clear all ${n}`);
   } else if (app.view === 'mix') {
     html += '<span class="label">Balance your band</span>';
+  } else if (app.view === 'song' && app.watch) {
+    html += chip('watch-off', icon('left') + 'Song');
+    html += chip('follow', 'Follow the action', app.follow);
+    html += `<span class="label">${engine.playing ? 'Watching' : 'Press play to watch'}${app.follow ? '' : ' · tap a track to watch it'}</span>`;
   } else if (app.view === 'song') {
     const b = p.song[app.songSel];
+    if (p.song.length) html += chip('watch', icon('bubbles') + 'Watch');
     if (b) {
       html += chip('blk-sec', `Plays ${S.SECTION_NAMES[b.sec]} ▾`);
       html += chip('blk-rep', `×${b.rep}`);
@@ -850,10 +859,11 @@ function frame() {
   const cur = curTrack();
   for (const v of engine.drainViz(engine.now - lat)) {
     if (v.kind === 'note') {
-      if (app.view === 'play' && v.track === cur.id) {
+      if (gridShown() && v.track === cur.id) {
         const cell = cellEl(v.r, v.c);
         if (cell) light(cell, v.d);
       }
+      if (app.watch && app.follow) heard(v.track);
       const pod = el.tracks.querySelector(`[data-track="${v.track}"]`);
       if (pod && !pod.classList.contains('hit')) {
         pod.classList.add('hit');
@@ -862,6 +872,7 @@ function frame() {
     } else if (v.kind === 'count') {
       el.count.innerHTML = `<span>${v.n}</span>`;
     } else if (v.kind === 'step') {
+      if (app.watch && app.follow && v.step % 16 === 0) followAction();
       if (v.step === 0) {
         el.count.innerHTML = '';
         if (v.seg.block !== app.nowBlock) {
@@ -881,9 +892,39 @@ function frame() {
   drawMap(engine.position());
 }
 
+// Follow the action: while watching the song, the bubbles show whichever track
+// is busiest. Each note counts (the drums and bass a little less, as they are
+// busy all the time), the count fades by half every bar, and the view only
+// moves at the top of a bar, to a track clearly busier, after two bars at least.
+const WEIGHT = { drums: 0.4, bass: 0.7, pads: 1, melody: 1.3 };
+const busy = new Map();
+let barsHere = 0;
+function heard(id) {
+  const t = app.project.tracks.find((x) => x.id === id);
+  if (!t || (engine.solo.size && !engine.solo.has(id))) return;
+  busy.set(id, (busy.get(id) || 0) + (WEIGHT[t.role] ?? 1));
+}
+function followAction() {
+  barsHere++;
+  let best = null, top = 0;
+  for (const [id, n] of busy) if (n > top) { best = id; top = n; }
+  const here = busy.get(app.trackId) || 0;
+  if (best && best !== app.trackId && barsHere >= 2 && top > Math.max(1, here * 1.5)) { selectTrack(best); barsHere = 0; }
+  for (const [id, n] of busy) busy.set(id, n / 2);
+}
+export function setWatch(on) {
+  app.watch = on && app.view === 'song';
+  busy.clear(); barsHere = 0;
+  el.grid.hidden = !gridShown();
+  el.song.hidden = !(app.view === 'song' && !app.watch);
+  for (const pid of [...pointers.keys()]) releasePointer(pid);
+  renderTools(); renderGrid(); fitGrid();
+  if (!app.watch && app.view === 'song') renderSong();
+}
+
 // random blinks keep the bubbles alive without animating all of them
 setInterval(() => {
-  if (app.view !== 'play' || document.hidden) return;
+  if (!gridShown() || document.hidden) return;
   const cells = el.grid.children;
   for (let i = 0; i < 2; i++) {
     const cell = cells[Math.floor(Math.random() * cells.length)];
@@ -961,13 +1002,14 @@ export function toggleSolo(id) {
 
 export function setView(view) {
   app.view = view;
+  if (view !== 'song') app.watch = false;
   if (view === 'song' && engine.mode !== 'song') { if (engine.playing) engine.stop(); engine.mode = 'song'; }
   if (view === 'play' && engine.mode !== 'loop') { if (engine.playing) engine.stop(); engine.mode = 'loop'; }
   engine.refreshMutes();
-  el.grid.hidden = view !== 'play';
+  el.grid.hidden = !gridShown();
   el.fx.hidden = view !== 'fx';
   el.mix.hidden = view !== 'mix';
-  el.song.hidden = view !== 'song';
+  el.song.hidden = !(view === 'song' && !app.watch);
   el.tabs.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
   for (const pid of [...pointers.keys()]) releasePointer(pid);
   renderSections(); renderTransport(); renderTools(); renderSteps();
@@ -1100,6 +1142,14 @@ function bind() {
     else if (tool === 'clearfx-block') { const b = p.song[app.nowBlock >= 0 ? app.nowBlock : app.songSel]; if (b) { S.clearFxIn(p, b.fx); afterEdit(); renderTools(); toast('Block cleared · undo brings it back'); } }
     else if (tool === 'clearfx-sec') { S.clearFxIn(p, curSection().fx); afterEdit(); renderTools(); }
     else if (tool === 'clearfx') { S.clearFx(p, p.cur); afterEdit(); renderTools(); }
+    else if (tool === 'watch') setWatch(true);
+    else if (tool === 'watch-off') setWatch(false);
+    else if (tool === 'follow') {
+      app.follow = !app.follow; busy.clear(); barsHere = 0;
+      try { localStorage.setItem('bubbloop.follow', app.follow ? '1' : '0'); } catch (e) { /* private mode */ }
+      renderTools();
+      if (app.follow) toast('The bubbles move to whichever track is busiest');
+    }
     else if (tool.startsWith('blk-')) blockTool(tool);
   });
 
@@ -1131,7 +1181,7 @@ function bind() {
   bindGrid(); bindFx(); bindMix(); bindSong();
 
   engine.on((type) => {
-    if (type === 'transport') { renderTransport(); renderSections(); if (app.view === 'song') markSongColumn(); mapDirty = true; }
+    if (type === 'transport') { renderTransport(); renderSections(); if (app.watch) renderTools(); if (app.view === 'song') markSongColumn(); mapDirty = true; }
     else if (type === 'edit') { mapDirty = true; updateBadges(); updateHint(); touch(); if (!el.steps.hidden) renderSteps(); el.undo.toggleAttribute('disabled', !S.canUndo()); }
     else if (type === 'section' || type === 'queue') renderSections();
     else if (type === 'songend') toast('That is the whole song!');
@@ -1148,6 +1198,7 @@ function bind() {
   onBack(() => {
     if (tourOpen()) { closeTour(); return true; }
     if (sheetIsOpen()) { closeSheet(); return true; }
+    if (app.watch) { setWatch(false); return true; }
     if (app.view !== 'play') { setView('play'); return true; }
     if (engine.playing) { engine.stop(); return true; }
     saveNow();
